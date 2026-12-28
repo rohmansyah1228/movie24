@@ -1,5 +1,5 @@
-versionCode=16
-versionName=0.11.0
-file=Movie24-0.11.0.apk
-sha256=2c988c7384cf5c0d2d31574aa63129bbe452e52ff17f191d2e91e5c0487ee9aa
-notes=Bingkai kuning hilang dan cara update baru.
+versionCode=17
+versionName=0.11.1
+file=Movie24-0.11.1.apk
+sha256=f372c26642c492cb8a2aa860476f49acf9c54761a1757e41b72ab1ac7df97371
+notes=Pencarian dan tautan film di situs diperbaiki.
