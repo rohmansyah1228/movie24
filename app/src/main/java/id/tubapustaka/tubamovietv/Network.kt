@@ -11,7 +11,6 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.io.OutputStream
 import java.net.URL
 import java.util.concurrent.Executors
 import javax.net.ssl.HttpsURLConnection
@@ -28,40 +27,29 @@ object Network {
         }
     }
 
-    fun download(url: String, maxBytes: Int, userAgent: String? = null): ByteArray =
-        ByteArrayOutputStream().also { copy(url, it, maxBytes, userAgent) }.toByteArray()
-
-    /** [onProgress] menerima 0..100 di thread latar, hanya bila server menyebutkan ukuran berkas. */
-    fun copy(url: String, output: OutputStream, maxBytes: Int, userAgent: String? = null, onProgress: (Int) -> Unit = {}) {
+    fun download(url: String, maxBytes: Int, userAgent: String? = null): ByteArray {
         val connection = URL(url).openConnection() as HttpsURLConnection
         try {
             userAgent?.let { connection.setRequestProperty("User-Agent", it) }
             connection.connectTimeout = 10_000
             connection.readTimeout = 15_000
-            if (connection.responseCode != 200) throw HttpException(connection.responseCode)
-            val total = connection.contentLengthLong
+            if (connection.responseCode != 200) throw IOException("Server menjawab HTTP ${connection.responseCode}")
+            val output = ByteArrayOutputStream()
             connection.inputStream.use { input ->
                 val buffer = ByteArray(16 * 1024)
-                var size = 0L
-                var shown = -1
                 while (true) {
                     val count = input.read(buffer)
                     if (count < 0) break
-                    size += count
-                    if (size > maxBytes) throw IOException("Ukuran berkas terlalu besar")
                     output.write(buffer, 0, count)
-                    val percent = if (total > 0) (size * 100 / total).toInt() else -1
-                    if (percent > shown) onProgress(percent.also { shown = it })
+                    if (output.size() > maxBytes) throw IOException("Ukuran berkas terlalu besar")
                 }
-                if (total > 0 && size != total) throw IOException("Unduhan terputus")
             }
+            return output.toByteArray()
         } finally {
             connection.disconnect()
         }
     }
 }
-
-class HttpException(val code: Int) : IOException("Server menjawab HTTP $code")
 
 object Catalog {
     private const val MAX_BYTES = 4 * 1024 * 1024

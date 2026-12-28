@@ -11,8 +11,15 @@ android {
         applicationId = "id.tubapustaka.tubamovietv"
         minSdk = 29
         targetSdk = 35
-        versionCode = 15
-        versionName = "0.10.1"
+        versionCode = 16
+        versionName = "0.11.0"
+    }
+
+    buildTypes {
+        release {
+            // Hanya sementara; alat/rilis.sh menandatangani ulang dengan kunci Movie 24.
+            signingConfig = signingConfigs.getByName("debug")
+        }
     }
 
     compileOptions {

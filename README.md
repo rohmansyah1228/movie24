@@ -7,26 +7,26 @@ Aplikasi menonton untuk Android TV dan HP (Android 10 ke atas), dibuat dengan Ko
 - **Browser untuk remote.** Tombol arah berpindah antar tautan dan tombol, tanpa kursor. Halaman bisa disimpan ke beranda.
 - **Film gratis bawaan:** Sintel, Tears of Steel, dan Big Buck Bunny.
 - **Katalog sendiri** berupa berkas JSON; lihat `contoh-katalog.json`.
-- **Lanjutkan menonton** dan **pembaruan aplikasi** dari halaman Releases.
+- **Lanjutkan menonton** dan **pembaruan aplikasi** dari repositori ini.
 
 Movie 24 tidak menyediakan film dan tidak membuka konten berbayar. Yang bisa ditonton mengikuti aturan tiap situs. Video dengan DRM belum didukung.
 
 ## Memasang
-Unduh APK dari [Releases](https://github.com/rohmansyah1228/movie24/releases), lalu buka di perangkat. Versi berikutnya bisa dipasang lewat Pengaturan → Periksa pembaruan.
+Buka cabang [`rilis`](https://github.com/rohmansyah1228/movie24/tree/rilis), unduh APK dengan versi terbaru, lalu buka di perangkat. Versi berikutnya bisa diunduh lewat Pengaturan → Periksa pembaruan.
 
 ## Membangun sendiri
 Perlu JDK 17 dan Android SDK 36.
 
 ```
-./gradlew assembleDebug testDebugUnitTest
+./gradlew assembleRelease testDebugUnitTest
 ```
 
-APK buatan sendiri memakai kunci tanda tangan yang berbeda, jadi tidak bisa menimpa APK dari Releases.
+APK buatan sendiri memakai kunci tanda tangan yang berbeda, jadi tidak bisa menimpa APK dari cabang `rilis`.
 
 ## Merilis versi baru
 1. Naikkan `versionCode` dan `versionName` di `app/build.gradle.kts`.
-2. Bangun APK dengan kunci yang sama seperti rilis sebelumnya. Jangan pernah mengunggah kuncinya.
-3. Buat Release dengan tag sama seperti `versionName`, misalnya `v0.11.0`, dan lampirkan APK.
+2. Jalankan `alat/rilis.sh <folder cabang rilis> "catatan singkat"`. APK dan `versi.txt` ditulis ke folder itu.
+3. Unggah cabang `rilis`. Aplikasi membaca `versi.txt` di sana, jadi halaman Releases tidak dipakai. Jangan pernah mengunggah kuncinya.
 
 Catatan teknis per tahap ada di [docs/riwayat.md](docs/riwayat.md).
 

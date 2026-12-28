@@ -115,3 +115,10 @@ Pemeriksaan bug atas Tahap 8. Setiap bug punya tes di `BugHuntTest.kt`.
 - Tombol Pengaturan di kanan atas beranda: Kelola sumber, Perbarui daftar film, dan Periksa pembaruan.
 - Pembaruan aplikasi dibaca dari Releases repositori GitHub **publik** `rohmansyah1228/movie24`; alamatnya bisa diganti di Pengaturan. Cara merilis: naikkan `versionCode` dan `versionName`, bangun APK, lalu buat Release dengan tag yang sama dengan `versionName` (misalnya `v0.11.0`) dan lampirkan berkas `.apk`.
 - Semua APK harus ditandatangani dengan kunci yang sama. Simpan cadangan kuncinya dan jangan unggah ke repositori.
+
+
+## Tahap 11 — Penanda pilihan dan pembaruan tanpa izin khusus
+- Penanda pilihan di halaman web hanya muncul saat remote dipakai: garis putih membulat dengan bayangan. Dengan sentuhan, dan pada video layar penuh, tidak ada penanda.
+- Pembaruan diunduh oleh Android ke folder Download dan dipasang oleh pengguna, jadi izin memasang aplikasi dihapus.
+- Pembaruan dibaca dari `versi.txt` di cabang `rilis`, bukan lagi dari Releases (menggantikan keterangan Tahap 10). SHA-256 APK dicocokkan setelah diunduh.
+- APK dirakit sebagai versi rilis, bukan debug, dan ditandatangani dengan kunci sendiri `CN=Movie 24`. Silsilah kunci (APK Signature Scheme v3) membuat versi lama berkunci debug tetap bisa diperbarui tanpa kehilangan data.

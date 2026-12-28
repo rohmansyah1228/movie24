@@ -1,16 +1,13 @@
 package id.tubapustaka.tubamovietv
 
 import android.app.Activity
+import android.app.DownloadManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.PackageInstaller
 import android.os.Bundle
-import android.text.InputType
 import android.view.View
-import android.view.inputmethod.InputMethodManager
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -18,15 +15,19 @@ import android.widget.Toast
 import androidx.core.content.ContextCompat
 
 class SettingsActivity : Activity() {
-    private lateinit var repoInput: EditText
     private lateinit var updateButton: TextView
     private lateinit var status: TextView
     private val updates by lazy { Updates(this) }
     private var available: Update? = null
     private var busy = false
 
-    private val installStatus = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = showInstallStatus(intent)
+    private var downloadId = -1L
+    private var downloaded = false
+
+    private val downloadFinished = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (downloadId != -1L && intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1) == downloadId) showDownload()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -38,13 +39,7 @@ class SettingsActivity : Activity() {
             SiteFilmStore(this).expire()
             Toast.makeText(this, "Daftar film dibaca ulang saat Anda kembali ke beranda", Toast.LENGTH_LONG).show()
         }
-        updateButton = tvButton("Periksa pembaruan", R.drawable.ic_download) { available?.let(::download) ?: check() }
-        repoInput = EditText(this).apply {
-            hint = "nama/repositori di GitHub"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            styleAsTvField()
-            setText(updates.repo)
-        }
+        updateButton = tvButton("Periksa pembaruan", R.drawable.ic_download) { press() }
         status = label("", 14f, COLOR_MUTED).apply { setLineSpacing(0f, 1.25f) }
 
         val left = column("Film") {
@@ -54,8 +49,7 @@ class SettingsActivity : Activity() {
         }
         val right = column("Aplikasi") {
             addView(label("Movie 24 versi ${updates.installedVersion}", 15f))
-            addView(repoInput, button().apply { topMargin = dp(14) })
-            addView(updateButton, button())
+            addView(updateButton, button().apply { topMargin = dp(14) })
             addView(status, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(4), dp(4), 0, 0) })
         }
         setContentView(ScrollView(this).apply {
@@ -74,67 +68,74 @@ class SettingsActivity : Activity() {
         })
         hideSystemBars()
         findViewById<View>(android.R.id.content).avoidCutoutAndKeyboard()
-        ContextCompat.registerReceiver(this, installStatus, IntentFilter(Updates.ACTION_STATUS), ContextCompat.RECEIVER_NOT_EXPORTED)
+        // Siaran ini datang dari sistem, jadi penerimanya harus terbuka; isinya diperiksa ulang ke sistem.
+        ContextCompat.registerReceiver(
+            this, downloadFinished, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), ContextCompat.RECEIVER_EXPORTED
+        )
         sources.requestFocus()
     }
 
     override fun onDestroy() {
-        unregisterReceiver(installStatus)
+        unregisterReceiver(downloadFinished)
         super.onDestroy()
     }
 
-    private fun check() {
-        if (busy) return
-        val repo = Updates.repoOrNull(repoInput.text.toString())
-        if (repo == null) {
-            repoInput.error = "Tulis seperti nama/repositori"
-            repoInput.requestFocus()
-            return
+    private fun press() {
+        val update = available
+        when {
+            downloaded || busy && downloadId != -1L -> openDownloads()
+            busy -> Unit
+            update != null -> download(update)
+            else -> check()
         }
-        repoInput.setText(repo)
-        updates.repo = repo
-        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(repoInput.windowToken, 0)
-        work("Memeriksa…", { updates.check(repo) }) { update ->
-            available = update
-            if (update == null) {
-                showStatus("Sudah versi terbaru.")
-            } else {
-                updateButton.text = "Unduh dan pasang ${update.version}"
-                showStatus("Versi ${update.version} tersedia.")
-            }
+    }
+
+    private fun check() {
+        busy = true
+        showStatus("Memeriksa…")
+        Network.run({ updates.check() }) { result ->
+            busy = false
+            if (!isDestroyed) result.fold(::showUpdate) { showStatus("Gagal: ${it.message ?: "periksa koneksi internet"}") }
+        }
+    }
+
+    private fun showUpdate(update: Update?) {
+        available = update
+        if (update == null) {
+            showStatus("Sudah versi terbaru.")
+        } else {
+            updateButton.text = "Unduh ${update.version}"
+            showStatus("Versi ${update.version} tersedia. ${update.notes}".trim())
         }
     }
 
     private fun download(update: Update) {
-        if (busy) return
-        val progress = { percent: Int -> runOnUiThread { if (busy) showStatus("Mengunduh $percent%") } }
-        work("Mengunduh…", { updates.download(update, progress); updates.install() }) {
-            showStatus("Ikuti petunjuk Android untuk memasang.")
-        }
+        runCatching { updates.download(update) }.onSuccess {
+            downloadId = it
+            busy = true
+            showStatus("Mengunduh… Kemajuannya terlihat di notifikasi.")
+        }.onFailure { showStatus("Gagal: ${it.message ?: "perangkat ini tidak bisa mengunduh"}") }
     }
 
-    private fun <T> work(message: String, action: () -> T, done: (T) -> Unit) {
-        busy = true
-        showStatus(message)
-        Network.run(action) { result ->
+    private fun showDownload() {
+        val update = available ?: return
+        showStatus("Memeriksa berkas…")
+        Network.run({ updates.verify(downloadId, update) }) { result ->
             busy = false
-            if (!isDestroyed) result.fold(done) { showStatus("Gagal: ${it.message ?: "periksa koneksi internet"}") }
+            downloaded = result.getOrDefault(false)
+            if (isDestroyed) return@run
+            if (downloaded) {
+                updateButton.text = "Buka folder unduhan"
+                showStatus("Selesai diunduh. Ketuk notifikasinya, atau buka ${update.file} di folder Download, lalu pasang.")
+            } else {
+                showStatus("Unduhan gagal. Tekan tombolnya untuk mencoba lagi.")
+            }
         }
     }
 
-    private fun showInstallStatus(intent: Intent) {
-        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
-            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                @Suppress("DEPRECATION")
-                val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
-                runCatching { startActivity(confirm) }.onFailure { showStatus("Perangkat ini tidak mengizinkan pemasangan aplikasi.") }
-            }
-            PackageInstaller.STATUS_SUCCESS -> showStatus("Pembaruan terpasang.")
-            PackageInstaller.STATUS_FAILURE_ABORTED -> showStatus("Pemasangan dibatalkan.")
-            PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
-                showStatus("Gagal: APK itu ditandatangani dengan kunci berbeda atau tidak cocok dengan perangkat ini.")
-            else -> showStatus("Pemasangan gagal: ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "tidak diketahui"}")
-        }
+    private fun openDownloads() {
+        runCatching { startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)) }
+            .onFailure { showStatus("Buka folder Download lewat aplikasi pengelola berkas.") }
     }
 
     private fun showStatus(text: String) {

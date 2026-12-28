@@ -1,18 +1,17 @@
 package id.tubapustaka.tubamovietv
 
 import android.app.Activity
+import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
-import android.widget.EditText
 import android.widget.TextView
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -32,8 +31,6 @@ class SettingsTest {
 
     @Before fun prepare() {
         InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
-        // Di perangkat, izin milik aplikasi sendiri ini diberikan otomatis saat dipasang.
-        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions("${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
@@ -59,9 +56,7 @@ class SettingsTest {
         val screen = settings()
         assertEquals(screen.button("Kelola sumber"), screen.window.currentFocus)
         assertEquals(screen.button("Perbarui daftar film"), screen.button("Kelola sumber").focusSearch(View.FOCUS_DOWN))
-        assertTrue(screen.button("Kelola sumber").focusSearch(View.FOCUS_RIGHT) is EditText)
-        val input = screen.texts().filterIsInstance<EditText>().single()
-        assertEquals(screen.button("Periksa pembaruan"), input.focusSearch(View.FOCUS_DOWN))
+        assertTrue(screen.button("Kelola sumber").focusSearch(View.FOCUS_RIGHT) == screen.button("Periksa pembaruan"))
     }
 
     @Test fun `perbarui daftar film membuat situs dibaca ulang tanpa menghapus daftarnya`() {
@@ -74,61 +69,45 @@ class SettingsTest {
         assertEquals(1, store.films(url).size)
     }
 
-    @Test fun `nama repositori dikenali dari berbagai bentuk`() {
-        listOf("budi/movie24", " budi/movie24 ", "github.com/budi/movie24", "https://github.com/budi/movie24/releases", "https://github.com/budi/movie24.git")
-            .forEach { assertEquals(it, "budi/movie24", Updates.repoOrNull(it)) }
-        listOf("", "movie24", "https://a.invalid/budi/movie24", "budi/../x y").forEach { assertNull(it, Updates.repoOrNull(it)) }
+    private val info = "versionCode=99\nversionName=9.0\nfile=Movie24-9.0.apk\nsha256=%s\nnotes=Uji = coba.\n"
+
+    @Test fun `keterangan versi dibaca dan yang janggal ditolak`() {
+        val hash = "a".repeat(64)
+        assertEquals(Update(99, "9.0", "Movie24-9.0.apk", hash, "Uji = coba."), Updates.parse(info.format(hash)))
+        listOf(
+            "", "404: Not Found", info.format("pendek"), info.format(hash).replace("99", "x"),
+            info.format(hash).replace("Movie24-9.0.apk", "../jahat.apk"), info.format(hash).replace(".apk", ".exe")
+        ).forEach { assertTrue(it, runCatching { Updates.parse(it) }.isFailure) }
     }
 
-    @Test fun `versi dibandingkan sebagai angka`() {
-        assertTrue(Updates.isNewer("0.10.0", "0.9.9"))
-        assertTrue(Updates.isNewer("1", "0.10.0"))
-        assertFalse(Updates.isNewer("0.10.0", "0.10.0"))
-        assertFalse(Updates.isNewer("0.10", "0.10.0"))
-        assertFalse(Updates.isNewer("0.9.0", "0.10.0"))
-        assertFalse(Updates.isNewer("terbaru", "0.10.0"))
+    @Test fun `kegagalan memeriksa dilaporkan`() {
+        assertTrue(runCatching { Updates(context, "https://a.invalid/").check() }.isFailure)
     }
 
-    @Test fun `rilis dibaca dan yang tanpa APK HTTPS diabaikan`() {
-        fun release(vararg urls: String) =
-            """{"tag_name":"v0.11.0","assets":[${urls.joinToString { "{\"name\":\"x\",\"browser_download_url\":\"$it\"}" }}]}"""
-        val apk = "https://github.com/budi/movie24/releases/download/v0.11.0/Movie24.apk"
-        assertEquals(Update("0.11.0", apk), Updates.parse(release("https://github.com/x.zip", apk)))
-        assertNull(Updates.parse(release("https://github.com/x.zip")))
-        assertNull(Updates.parse(release("http://github.com/x.apk")))
-        assertNull(Updates.parse("""{"tag_name":"v1"}"""))
-    }
+    @Test fun `pembaruan diunduh oleh Android dan dicocokkan sebelum ditawarkan`() {
+        val permissions = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions
+        assertFalse(permissions.orEmpty().any { "INSTALL" in it })
 
-    @Test fun `alamat kosong ditolak dan kegagalan jaringan dilaporkan`() {
         val screen = settings()
-        val input = screen.texts().filterIsInstance<EditText>().single()
-        assertEquals("rohmansyah1228/movie24", input.text.toString())
-        input.setText("")
-        screen.button("Periksa pembaruan").performClick()
-        assertEquals("Tulis seperti nama/repositori", input.error.toString())
-        input.setText("github.com/a-tidak-ada/x")
-        screen.button("Periksa pembaruan").performClick()
-        assertEquals("a-tidak-ada/x", Updates(context).repo)
-        repeat(100) { if (screen.texts().none { it.text.startsWith("Gagal") }) { Thread.sleep(50); idle() } }
-        assertTrue(screen.texts().any { it.text.startsWith("Gagal: ") })
-    }
+        val apk = "isi apk".toByteArray()
+        val update = Updates.parse(info.format(Updates.sha256(apk.inputStream())))
+        SettingsActivity::class.java.getDeclaredMethod("showUpdate", Update::class.java).apply { isAccessible = true }.invoke(screen, update)
+        val manager = context.getSystemService(DownloadManager::class.java)
 
-    @Test fun `permintaan persetujuan Android dibuka dan pembatalan dilaporkan`() {
-        val screen = settings()
-        fun send(status: Int, confirm: Intent? = null) {
-            context.sendBroadcast(Intent(Updates.ACTION_STATUS).setPackage(context.packageName)
-                .putExtra(PackageInstaller.EXTRA_STATUS, status).putExtra(Intent.EXTRA_INTENT, confirm))
-            idle()
+        fun download(content: ByteArray) {
+            screen.button("Unduh 9.0").performClick()
+            val id = SettingsActivity::class.java.getDeclaredField("downloadId").apply { isAccessible = true }.getLong(screen)
+            val request = shadowOf(shadowOf(manager).getRequest(id))
+            assertEquals("Movie24-9.0.apk", request.destination.lastPathSegment)
+            request.setStatus(DownloadManager.STATUS_SUCCESSFUL)
+            manager.getUriForDownloadedFile(id)?.let { shadowOf(context.contentResolver).registerInputStream(it, content.inputStream()) }
+            context.sendBroadcast(Intent(DownloadManager.ACTION_DOWNLOAD_COMPLETE).putExtra(DownloadManager.EXTRA_DOWNLOAD_ID, id))
+            repeat(20) { Thread.sleep(20); idle() }
         }
-        send(PackageInstaller.STATUS_PENDING_USER_ACTION, Intent("uji.PASANG"))
-        assertEquals("uji.PASANG", shadowOf(screen).nextStartedActivity.action)
-        send(PackageInstaller.STATUS_FAILURE_ABORTED)
-        assertTrue(screen.texts().any { it.text.toString() == "Pemasangan dibatalkan." })
-    }
-
-    @Test fun `berkas yang bukan aplikasi ini tidak pernah dipasang`() {
-        val result = runCatching { Updates(context).download(Update("9", "https://a.invalid/x.apk")) {} }
-        assertTrue(result.isFailure)
-        assertTrue(context.packageManager.packageInstaller.mySessions.isEmpty())
+        download("diganti orang".toByteArray())
+        assertTrue(screen.texts().any { it.text.startsWith("Unduhan gagal") })
+        download(apk)
+        screen.button("Buka folder unduhan").performClick()
+        assertEquals(DownloadManager.ACTION_VIEW_DOWNLOADS, shadowOf(screen).nextStartedActivity.action)
     }
 }

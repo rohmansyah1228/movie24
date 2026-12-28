@@ -1,91 +1,72 @@
 package id.tubapustaka.tubamovietv
 
-import android.app.PendingIntent
+import android.app.DownloadManager
 import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageInstaller
-import org.json.JSONObject
-import java.io.File
+import android.net.Uri
+import android.os.Environment
 import java.io.IOException
+import java.io.InputStream
+import java.security.MessageDigest
 
-data class Update(val version: String, val apkUrl: String)
+data class Update(val code: Long, val version: String, val file: String, val sha256: String, val notes: String)
 
 /**
- * Pembaruan aplikasi dari halaman Releases sebuah repositori GitHub publik.
- * Android menolak APK yang tanda tangannya berbeda, jadi hanya pemilik kunci yang bisa memperbarui.
+ * Pembaruan aplikasi dari cabang `rilis` di repositori GitHub: `versi.txt` menyebut APK terbaru di sebelahnya.
+ * Android menolak APK yang kuncinya berbeda, jadi hanya pemilik kunci yang bisa memperbarui.
  */
-class Updates(private val context: Context, private val api: String = "https://api.github.com") {
-    private val prefs = context.getSharedPreferences("movie24_updates", Context.MODE_PRIVATE)
-    private val file = File(context.cacheDir, "pembaruan.apk")
-
-    var repo: String
-        get() = prefs.getString("repo", null)?.ifEmpty { null } ?: DEFAULT_REPO
-        set(value) = prefs.edit().putString("repo", value).apply()
-
-    val installedVersion: String
-        get() = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+class Updates(private val context: Context, private val base: String = "https://raw.githubusercontent.com/rohmansyah1228/movie24/rilis/") {
+    private val downloads = context.getSystemService(DownloadManager::class.java)
+    private val installed get() = context.packageManager.getPackageInfo(context.packageName, 0)
+    val installedVersion: String get() = installed.versionName.orEmpty()
 
     /** Mengembalikan null bila versi terpasang sudah yang terbaru. Dipanggil di thread latar. */
-    fun check(repo: String): Update? {
-        val text = try {
-            Network.download("$api/repos/$repo/releases/latest", MAX_JSON_BYTES).toString(Charsets.UTF_8)
-        } catch (e: HttpException) {
-            throw IOException(if (e.code == 404) "Belum ada rilis di $repo, atau repositorinya tidak publik" else e.message)
-        }
-        return parse(text)?.takeIf { isNewer(it.version, installedVersion) }
-    }
+    fun check(): Update? = parse(Network.download(base + "versi.txt", MAX_INFO_BYTES).toString(Charsets.UTF_8))
+        .takeIf { it.code > installed.longVersionCode }
 
-    /** Mengunduh APK dan memastikan isinya memang versi lebih baru dari aplikasi ini. */
-    fun download(update: Update, onProgress: (Int) -> Unit) {
-        file.outputStream().use { Network.copy(update.apkUrl, it, MAX_APK_BYTES, onProgress = onProgress) }
-        val manager = context.packageManager
-        val info = manager.getPackageArchiveInfo(file.path, 0) ?: throw IOException("Berkas pembaruan rusak")
-        if (info.packageName != context.packageName) throw IOException("Berkas itu bukan aplikasi Movie 24")
-        val installed = manager.getPackageInfo(context.packageName, 0).longVersionCode
-        if (info.longVersionCode <= installed) throw IOException("Berkas itu bukan versi yang lebih baru")
-    }
+    /**
+     * Menyerahkan unduhan ke Android; berkasnya masuk ke folder Download. Aplikasi ini sengaja tidak
+     * memasangnya sendiri, supaya tidak perlu izin memasang aplikasi. Mengembalikan nomor unduhan.
+     */
+    fun download(update: Update): Long = downloads.enqueue(
+        DownloadManager.Request(Uri.parse(base + update.file))
+            .setTitle("Movie 24 ${update.version}")
+            .setMimeType("application/vnd.android.package-archive")
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, update.file)
+    )
 
-    /** Menyerahkan APK ke pemasang Android. Hasilnya dikirim sebagai siaran [ACTION_STATUS]. */
-    fun install() {
-        val installer = context.packageManager.packageInstaller
-        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-        params.setAppPackageName(context.packageName)
-        val id = installer.createSession(params)
-        installer.openSession(id).use { session ->
-            session.openWrite("movie24", 0, file.length()).use { output ->
-                file.inputStream().use { it.copyTo(output) }
-                session.fsync(output)
-            }
-            val status = Intent(ACTION_STATUS).setPackage(context.packageName)
-            // Android mengisi hasilnya ke intent ini, jadi harus boleh diubah.
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (android.os.Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
-            session.commit(PendingIntent.getBroadcast(context, id, status, flags).intentSender)
-        }
+    /** Memastikan berkasnya utuh dan sama dengan yang dirilis; bila tidak, unduhannya dihapus. */
+    fun verify(id: Long, update: Update): Boolean {
+        val same = runCatching {
+            context.contentResolver.openInputStream(downloads.getUriForDownloadedFile(id))!!.use(::sha256) == update.sha256
+        }.getOrDefault(false)
+        if (!same) downloads.remove(id)
+        return same
     }
 
     companion object {
-        const val DEFAULT_REPO = "rohmansyah1228/movie24"
-        const val ACTION_STATUS = "id.tubapustaka.tubamovietv.UPDATE_STATUS"
-        private const val MAX_JSON_BYTES = 1024 * 1024
-        private const val MAX_APK_BYTES = 200 * 1024 * 1024
+        private const val MAX_INFO_BYTES = 64 * 1024
 
-        /** Menerima "nama/repo" atau alamat lengkap github.com/nama/repo. */
-        fun repoOrNull(text: String): String? =
-            Regex("(?:(?:https://)?(?:www\\.)?github\\.com/)?([A-Za-z0-9-]+/(?!\\.+(?:/|$))[A-Za-z0-9._-]+?)(?:\\.git)?(?:/.*)?")
-                .matchEntire(text.trim())?.groupValues?.get(1)
-
-        /** Rilis tanpa berkas APK dianggap tidak ada. */
-        fun parse(text: String): Update? {
-            val release = JSONObject(text)
-            val assets = release.optJSONArray("assets") ?: return null
-            val url = (0 until assets.length()).map { assets.getJSONObject(it).optString("browser_download_url") }
-                .firstOrNull { it.substringBefore('?').endsWith(".apk", ignoreCase = true) }?.let(::httpsUrlOrNull) ?: return null
-            return Update(release.getString("tag_name").trim().removePrefix("v").removePrefix("V"), url)
+        fun parse(text: String): Update {
+            val info = text.lines().filter { '=' in it }.associate { it.substringBefore('=').trim() to it.substringAfter('=').trim() }
+            val code = info["versionCode"]?.toLongOrNull()
+            val file = info["file"].orEmpty()
+            val hash = info["sha256"].orEmpty().lowercase()
+            if (code == null || !Regex("[A-Za-z0-9._-]+\\.apk").matches(file) || !Regex("[0-9a-f]{64}").matches(hash)) {
+                throw IOException("Keterangan versi tidak bisa dibaca")
+            }
+            return Update(code, info["versionName"].orEmpty(), file, hash, info["notes"].orEmpty())
         }
 
-        fun isNewer(candidate: String, installed: String): Boolean {
-            val (a, b) = listOf(candidate, installed).map { v -> Regex("\\d+").findAll(v.substringBefore('-')).map { it.value.toLong() }.toList() }
-            return (0 until maxOf(a.size, b.size)).map { a.getOrElse(it) { 0 }.compareTo(b.getOrElse(it) { 0 }) }.firstOrNull { it != 0 } == 1
+        fun sha256(input: InputStream): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
         }
     }
 }

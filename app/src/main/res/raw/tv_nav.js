@@ -18,6 +18,7 @@
   let lastSpot = null; // Letak fokus terakhir pada halaman, bila elemennya kemudian dihapus situs.
   let focusSheet = null;
   let hostSheet = null;
+  let remote = false; // Penanda pilihan hanya untuk remote; dengan sentuhan tidak ada gunanya.
   let typing = null; // Kolom teks yang sedang diketik (OK sudah ditekan).
 
   // --- Penelusuran yang menembus shadow DOM (komponen web, misalnya archive.org) ---
@@ -44,6 +45,32 @@
     return el;
   }
 
+  // Garis putih membulat dengan bayangan gelap, jadi terlihat di halaman terang maupun gelap.
+  function paint() {
+    if (!focusSheet) return;
+    focusSheet.replaceSync(remote ? `
+      :focus{outline:3px solid #fff!important;outline-offset:-3px!important;
+        box-shadow:0 0 0 2px rgba(16,14,23,.45),0 4px 20px 4px rgba(16,14,23,.5)!important}
+      [data-movie24=round]:focus{border-radius:10px!important}
+      [data-movie24=plain]:focus{outline:none!important;box-shadow:none!important}` : ':focus{outline:none!important}');
+  }
+
+  function useRemote(on) {
+    if (remote === on) return;
+    remote = on;
+    paint();
+  }
+
+  // Video atau wadah yang memenuhi layar tidak perlu penanda; sudut siku dibulatkan.
+  function mark(el) {
+    const r = el.getBoundingClientRect();
+    if (r.width > innerWidth * 0.7 && r.height > innerHeight * 0.7) el.dataset.movie24 = 'plain';
+    else if (el.dataset.movie24 !== 'round') {
+      if (getComputedStyle(el).borderTopLeftRadius === '0px') el.dataset.movie24 = 'round';
+      else delete el.dataset.movie24;
+    }
+  }
+
   function addTo(root, sheet) {
     if (![...root.adoptedStyleSheets].includes(sheet)) root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
   }
@@ -54,7 +81,7 @@
     try {
       if (!focusSheet) {
         focusSheet = new CSSStyleSheet();
-        focusSheet.replaceSync(':focus{outline:4px solid #FFB52E!important;outline-offset:-2px!important}');
+        paint();
         hostSheet = new CSSStyleSheet();
         hostSheet.replaceSync(':host{outline:none!important}');
       }
@@ -301,6 +328,7 @@
   }
 
   function note(el) {
+    if (el.dataset) mark(el);
     visited.add(el);
     if (!pinned(el)) lastContent = el;
   }
@@ -417,6 +445,8 @@
     const ok = event.key === 'Enter';
     if (!dir && !ok) return;
     const el = current();
+    // Enter dari keyboard HP saat mengetik bukan tanda pemakaian remote.
+    if (dir || !el || !el.matches(TEXT)) useRemote(true);
 
     if (typing && typing === el) {
       if (el.type === 'range') {
@@ -474,10 +504,11 @@
     event.stopImmediatePropagation();
   }, true);
   addEventListener('focusin', event => note(event.composedPath()[0]));
+  addEventListener('pointerdown', event => { if (event.isTrusted) useRemote(false); }, true);
   addEventListener('focusout', () => { typing = null; });
   document.addEventListener('fullscreenchange', () => {
     const video = fullscreenVideo();
-    if (video) focus(video);
+    if (video && remote) focus(video);
   });
   // Fokus keluar dari iframe: lanjutkan dari posisi iframe di halaman induk.
   addEventListener('message', event => {

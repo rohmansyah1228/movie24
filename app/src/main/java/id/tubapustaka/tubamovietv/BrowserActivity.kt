@@ -128,6 +128,7 @@ class BrowserActivity : Activity() {
         }
 
         web = WebView(this).apply {
+            defaultFocusHighlightEnabled = false
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = true
@@ -214,6 +215,7 @@ class BrowserActivity : Activity() {
                     fullscreenCallback = callback
                     view.setBackgroundColor(Color.BLACK)
                     view.keepScreenOn = true
+                    view.defaultFocusHighlightEnabled = false
                     page.visibility = View.INVISIBLE
                     root.addView(view, FrameLayout.LayoutParams(-1, -1))
                     view.requestFocus()
