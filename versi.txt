@@ -1,5 +1,5 @@
-versionCode=17
-versionName=0.11.1
-file=Movie24-0.11.1.apk
-sha256=f372c26642c492cb8a2aa860476f49acf9c54761a1757e41b72ab1ac7df97371
-notes=Pencarian dan tautan film di situs diperbaiki.
+versionCode=18
+versionName=0.11.2
+file=Movie24-0.11.2.apk
+sha256=bf751b6df124f282ff49d1cddee91cc288eec8f34038892931bca724a0bda48e
+notes=Kelola sumber dihapus dari halaman browser.
