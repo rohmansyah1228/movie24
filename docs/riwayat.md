@@ -131,3 +131,6 @@ Pemeriksaan bug atas Tahap 8. Setiap bug punya tes di `BugHuntTest.kt`.
 
 ### 0.11.2
 - Ubin Kelola sumber dihapus dari layar awal browser; menunya tetap ada di beranda dan Pengaturan.
+
+### 0.11.3
+- Penanda remote kembali berupa bingkai kuning, digambar di lapisan tersendiri di atas halaman (popover bila tersedia). Sebelumnya poster yang diposisikan khusus menutupi garis penanda, jadi pilihan tidak terlihat di TV. Dengan sentuhan dan pada video layar penuh tetap tanpa bingkai.

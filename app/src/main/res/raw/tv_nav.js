@@ -16,8 +16,9 @@
   const visited = new WeakSet();
   let lastContent = null; // Elemen terakhir yang ikut bergulir bersama halaman.
   let lastSpot = null; // Letak fokus terakhir pada halaman, bila elemennya kemudian dihapus situs.
-  let focusSheet = null;
-  let hostSheet = null;
+  let plainSheet = null; // Mematikan bingkai fokus bawaan situs.
+  let ring = null;
+  let ringTimer = 0;
   let remote = null; // true: tombol terakhir dari remote, false: sentuhan, null: belum dipakai.
   let typing = null; // Kolom teks yang sedang diketik (OK sudah ditekan).
 
@@ -45,78 +46,82 @@
     return el;
   }
 
-  // Garis putih membulat dengan bayangan gelap, jadi terlihat di halaman terang maupun gelap.
-  // Bila bayangannya terpotong wadahnya, garis putih bisa hilang di halaman terang; dipakai garis biru.
-  function paint() {
-    if (!focusSheet) return;
-    focusSheet.replaceSync(remote ? `
-      :focus{outline:3px solid #fff!important;outline-offset:-3px!important;
-        box-shadow:0 0 0 2px rgba(16,14,23,.45),0 4px 20px 4px rgba(16,14,23,.5)!important}
-      [data-movie24~=round]:focus{border-radius:10px!important}
-      [data-movie24~=cut]:focus{outline:4px solid #3D8BFF!important;outline-offset:-4px!important}
-      [data-movie24~=plain]:focus{outline:none!important;box-shadow:none!important}` : ':focus{outline:none!important}');
+  // --- Bingkai pilihan: lapisan tersendiri di atas halaman, karena poster sering menutupi atau
+  // wadahnya memotong bingkai yang digambar pada elemennya sendiri. ---
+
+  function hideOwnOutline(el) {
+    try {
+      if (!plainSheet) {
+        plainSheet = new CSSStyleSheet();
+        plainSheet.replaceSync(':focus{outline:none!important}');
+      }
+      for (let root = el.getRootNode(); root; root = root.host && root.host.getRootNode()) {
+        const sheets = root.adoptedStyleSheets;
+        if (sheets && ![...sheets].includes(plainSheet)) root.adoptedStyleSheets = [...sheets, plainSheet];
+      }
+    } catch (_) { /* WebView lama: bingkai fokus bawaan ikut tampil. */ }
   }
 
-  function remark() {
-    const el = remote && current();
-    if (el) mark(el);
+  function makeRing() {
+    const el = document.createElement('div');
+    el.setAttribute('aria-hidden', 'true');
+    el.dataset.movie24 = 'ring';
+    const look = {
+      all: 'initial', position: 'fixed', inset: 'auto', margin: '0', padding: '0', display: 'none',
+      'box-sizing': 'border-box', 'pointer-events': 'none', 'z-index': '2147483647', background: 'transparent',
+      border: '4px solid #FFB52E', 'box-shadow': '0 0 0 2px rgba(16,14,23,.7),inset 0 0 0 1px rgba(16,14,23,.6),0 0 18px 4px rgba(16,14,23,.45)'
+    };
+    for (const name in look) el.style.setProperty(name, look[name], 'important');
+    // Popover berada di atas dialog dan layar penuh; WebView lama memakai z-index saja.
+    if (el.showPopover) el.popover = 'manual';
+    return el;
+  }
+
+  // Elemen yang perlu dibingkai, atau null. Pemutar yang memenuhi layar tidak diberi bingkai.
+  function framed() {
+    const el = remote && document.hasFocus() && current();
+    if (!el) return null;
+    const r = rectOf(el);
+    if (!inView(r) || r.width < 1 || r.height < 1) return null;
+    const large = r.width > innerWidth * 0.7 && r.height > innerHeight * 0.7;
+    return large && (el.tagName === 'IFRAME' || playerVideo(el)) ? null : { el, r };
+  }
+
+  function drawRing(raise) {
+    const target = framed();
+    if (!target) {
+      if (ring) ring.style.setProperty('display', 'none', 'important');
+      return;
+    }
+    if (!ring) ring = makeRing();
+    if (!ring.isConnected) document.documentElement.appendChild(ring);
+    const { el, r } = target;
+    const left = Math.max(r.left - 4, 2);
+    const top = Math.max(r.top - 4, 2);
+    const own = getComputedStyle(el).borderTopLeftRadius;
+    const place = {
+      display: 'block', left: left + 'px', top: top + 'px',
+      width: Math.min(r.right + 4, innerWidth - 2) - left + 'px', height: Math.min(r.bottom + 4, innerHeight - 2) - top + 'px',
+      'border-radius': own.includes('%') ? own : Math.max(parseFloat(own) || 0, 6) + 4 + 'px'
+    };
+    for (const name in place) {
+      if (ring.style.getPropertyValue(name) !== place[name]) ring.style.setProperty(name, place[name], 'important');
+    }
+    if (!ring.showPopover) return;
+    try {
+      const open = ring.matches(':popover-open');
+      if (open && raise) ring.hidePopover();
+      if (!open || raise) ring.showPopover();
+    } catch (_) { /* Tetap tampil lewat z-index. */ }
   }
 
   function useRemote(on) {
     if (remote === on) return;
     remote = on;
-    paint();
-  }
-
-  // Bayangan terpotong di sedikitnya tiga sisi oleh wadah yang pas dengan elemennya.
-  function shadowCut(el, r) {
-    const cut = new Set();
-    for (let e = parentOf(el); e && e !== document.body && e !== document.documentElement; e = parentOf(e)) {
-      const style = getComputedStyle(e);
-      if (style.overflowX === 'visible' && style.overflowY === 'visible') continue;
-      const b = e.getBoundingClientRect();
-      if (r.left - b.left < 2) cut.add('left');
-      if (b.right - r.right < 2) cut.add('right');
-      if (r.top - b.top < 2) cut.add('top');
-      if (b.bottom - r.bottom < 2) cut.add('bottom');
-    }
-    return cut.size >= 3;
-  }
-
-  // Pemutar yang memenuhi layar tidak perlu penanda; sudut siku dibulatkan.
-  function mark(el) {
-    const r = el.getBoundingClientRect();
-    const large = r.width > innerWidth * 0.7 && r.height > innerHeight * 0.7;
-    const marks = [];
-    if (large && (el.tagName === 'IFRAME' || playerVideo(el))) marks.push('plain');
-    if ((el.dataset.movie24 || '').includes('round') || getComputedStyle(el).borderTopLeftRadius === '0px') marks.push('round');
-    if (shadowCut(el, r)) marks.push('cut');
-    if (marks.length) el.dataset.movie24 = marks.join(' ');
-    else delete el.dataset.movie24;
-  }
-
-  function addTo(root, sheet) {
-    if (![...root.adoptedStyleSheets].includes(sheet)) root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
-  }
-
-  function addStyle(el) {
-    const root = el.getRootNode();
-    if (!root.adoptedStyleSheets) return; // WebView lama: memakai bingkai fokus bawaan.
-    try {
-      if (!focusSheet) {
-        focusSheet = new CSSStyleSheet();
-        paint();
-        hostSheet = new CSSStyleSheet();
-        hostSheet.replaceSync(':host{outline:none!important}');
-      }
-      addTo(root, focusSheet);
-      // :focus juga berlaku pada komponen pembungkus; hanya elemen yang dipilih yang boleh berbingkai.
-      const inner = el.shadowRoot;
-      if (inner) inner.adoptedStyleSheets = [...inner.adoptedStyleSheets].filter(s => s !== hostSheet);
-      for (let r = root; r.host; r = r.host.getRootNode()) {
-        addTo(r, hostSheet);
-      }
-    } catch (_) { /* Bingkai fokus bawaan. */ }
+    clearInterval(ringTimer);
+    // Halaman bisa bergeser sendiri, misalnya korsel atau gambar yang baru dimuat.
+    if (on) ringTimer = setInterval(drawRing, 200, false);
+    drawRing(true);
   }
 
   // Video latar yang berputar sendiri tanpa suara bukan tontonan.
@@ -352,7 +357,6 @@
   }
 
   function note(el) {
-    if (el.dataset) mark(el);
     visited.add(el);
     if (!pinned(el)) lastContent = el;
   }
@@ -365,11 +369,12 @@
       el.inputMode = 'none';
     }
     typing = null;
-    addStyle(el);
+    hideOwnOutline(el);
     note(el);
     el.focus({ preventScroll: true });
     const spot = rectOf(el);
     lastSpot = { x: spot.x + scrollX, y: spot.y + scrollY, w: spot.width, h: spot.height };
+    drawRing(true);
   }
 
   function move(dir, start) {
@@ -540,16 +545,22 @@
     event.preventDefault();
     event.stopImmediatePropagation();
   }, true);
-  addEventListener('focusin', event => note(event.composedPath()[0]));
+  addEventListener('focusin', event => {
+    note(event.composedPath()[0]);
+    drawRing(true);
+  });
   addEventListener('pointerdown', event => { if (event.isTrusted) useRemote(false); }, true);
-  addEventListener('focusout', () => { typing = null; });
+  addEventListener('focusout', () => {
+    typing = null;
+    setTimeout(drawRing, 0, false);
+  });
   document.addEventListener('fullscreenchange', () => {
     const video = fullscreenVideo();
     if (video && remote) focus(video);
-    remark();
+    drawRing(true);
   });
-  // Ukuran elemen terpilih berubah setelah keluar dari layar penuh.
-  addEventListener('resize', remark);
+  addEventListener('resize', () => drawRing(false));
+  addEventListener('scroll', () => drawRing(false), { capture: true, passive: true });
   // Fokus keluar dari iframe: lanjutkan dari posisi iframe di halaman induk.
   addEventListener('message', event => {
     const data = event.data;
