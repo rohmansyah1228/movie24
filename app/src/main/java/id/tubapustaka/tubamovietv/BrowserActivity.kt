@@ -2,7 +2,6 @@ package id.tubapustaka.tubamovietv
 
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.net.http.SslError
@@ -279,10 +278,7 @@ class BrowserActivity : Activity() {
                 loadAddress()
             })
         }
-        siteTiles.addView(siteTile("Kelola sumber", R.drawable.ic_list_add) {
-            startActivity(Intent(this, SourceSettingsActivity::class.java))
-        })
-        if (focused != null) siteTiles.getChildAt(focused.coerceAtMost(siteTiles.childCount - 1)).requestFocus()
+        if (focused != null) (siteTiles.getChildAt(focused.coerceAtMost(siteTiles.childCount - 1)) ?: address).requestFocus()
     }
 
     private fun currentPage() = httpsUrlOrNull(web.url.orEmpty())

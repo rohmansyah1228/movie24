@@ -128,3 +128,6 @@ Pemeriksaan bug atas Tahap 8. Setiap bug punya tes di `BugHuntTest.kt`.
 - Tautan `target=_blank` (juga lewat `<base target>`) ke situs yang sama dibuka di halaman ini, dengan sentuhan maupun remote. Target yang menunjuk iframe, misalnya pilihan server, tetap membuka di iframe itu.
 - Penanda remote: selalu tampak di banner besar, di kartu yang bayangannya terpotong (garis biru), dan setelah keluar dari layar penuh.
 - Pembaruan: status unduhan ditanyakan ke Android, jadi unduhan yang dibatalkan bisa diulang dan keluar dari Pengaturan tidak membuat unduhan dobel.
+
+### 0.11.2
+- Ubin Kelola sumber dihapus dari layar awal browser; menunya tetap ada di beranda dan Pengaturan.
