@@ -122,3 +122,9 @@ Pemeriksaan bug atas Tahap 8. Setiap bug punya tes di `BugHuntTest.kt`.
 - Pembaruan diunduh oleh Android ke folder Download dan dipasang oleh pengguna, jadi izin memasang aplikasi dihapus.
 - Pembaruan dibaca dari `versi.txt` di cabang `rilis`, bukan lagi dari Releases (menggantikan keterangan Tahap 10). SHA-256 APK dicocokkan setelah diunduh.
 - APK dirakit sebagai versi rilis, bukan debug, dan ditandatangani dengan kunci sendiri `CN=Movie 24`. Silsilah kunci (APK Signature Scheme v3) membuat versi lama berkunci debug tetap bisa diperbarui tanpa kehilangan data.
+
+### 0.11.1 — perbaikan bug
+- Sentuhan: Enter/Cari dari papan ketik HP di kolom pencarian situs tidak lagi ditelan.
+- Tautan `target=_blank` (juga lewat `<base target>`) ke situs yang sama dibuka di halaman ini, dengan sentuhan maupun remote. Target yang menunjuk iframe, misalnya pilihan server, tetap membuka di iframe itu.
+- Penanda remote: selalu tampak di banner besar, di kartu yang bayangannya terpotong (garis biru), dan setelah keluar dari layar penuh.
+- Pembaruan: status unduhan ditanyakan ke Android, jadi unduhan yang dibatalkan bisa diulang dan keluar dari Pengaturan tidak membuat unduhan dobel.

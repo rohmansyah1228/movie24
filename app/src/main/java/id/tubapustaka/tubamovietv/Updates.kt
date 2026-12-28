@@ -10,6 +10,8 @@ import java.security.MessageDigest
 
 data class Update(val code: Long, val version: String, val file: String, val sha256: String, val notes: String)
 
+class Download(val id: Long, val running: Boolean)
+
 /**
  * Pembaruan aplikasi dari cabang `rilis` di repositori GitHub: `versi.txt` menyebut APK terbaru di sebelahnya.
  * Android menolak APK yang kuncinya berbeda, jadi hanya pemilik kunci yang bisa memperbarui.
@@ -35,6 +37,19 @@ class Updates(private val context: Context, private val base: String = "https://
             .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, update.file)
     )
 
+    /**
+     * Unduhan versi ini yang masih tercatat di Android, atau null. Ditanyakan setiap kali, karena unduhan
+     * tetap berjalan setelah Pengaturan ditutup dan bisa dibatalkan dari notifikasi tanpa kabar.
+     */
+    fun find(update: Update): Download? = downloads.query(DownloadManager.Query()).use { row ->
+        val id = row.getColumnIndexOrThrow(DownloadManager.COLUMN_ID)
+        val uri = row.getColumnIndexOrThrow(DownloadManager.COLUMN_URI)
+        val status = row.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)
+        generateSequence { if (row.moveToNext()) row else null }
+            .firstOrNull { it.getString(uri) == base + update.file }
+            ?.let { Download(it.getLong(id), it.getInt(status) !in ENDED) }
+    }
+
     /** Memastikan berkasnya utuh dan sama dengan yang dirilis; bila tidak, unduhannya dihapus. */
     fun verify(id: Long, update: Update): Boolean {
         val same = runCatching {
@@ -46,6 +61,7 @@ class Updates(private val context: Context, private val base: String = "https://
 
     companion object {
         private const val MAX_INFO_BYTES = 64 * 1024
+        private val ENDED = setOf(DownloadManager.STATUS_SUCCESSFUL, DownloadManager.STATUS_FAILED)
 
         fun parse(text: String): Update {
             val info = text.lines().filter { '=' in it }.associate { it.substringBefore('=').trim() to it.substringAfter('=').trim() }

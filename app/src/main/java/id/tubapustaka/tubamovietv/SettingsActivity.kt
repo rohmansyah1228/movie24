@@ -21,12 +21,12 @@ class SettingsActivity : Activity() {
     private var available: Update? = null
     private var busy = false
 
-    private var downloadId = -1L
     private var downloaded = false
 
     private val downloadFinished = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (downloadId != -1L && intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1) == downloadId) showDownload()
+            val update = available ?: return
+            if (!busy && !downloaded) updates.find(update)?.let { showDownload(update, it) }
         }
     }
 
@@ -83,10 +83,14 @@ class SettingsActivity : Activity() {
     private fun press() {
         val update = available
         when {
-            downloaded || busy && downloadId != -1L -> openDownloads()
             busy -> Unit
-            update != null -> download(update)
-            else -> check()
+            downloaded -> openDownloads()
+            update == null -> check()
+            else -> {
+                val current = updates.find(update)
+                if (current == null) download(update) else showDownload(update, current)
+                if (current?.running == true) openDownloads()
+            }
         }
     }
 
@@ -106,21 +110,25 @@ class SettingsActivity : Activity() {
         } else {
             updateButton.text = "Unduh ${update.version}"
             showStatus("Versi ${update.version} tersedia. ${update.notes}".trim())
+            // Unduhan dari kunjungan sebelumnya dilanjutkan, bukan diulang.
+            updates.find(update)?.let { showDownload(update, it) }
         }
     }
 
     private fun download(update: Update) {
-        runCatching { updates.download(update) }.onSuccess {
-            downloadId = it
-            busy = true
-            showStatus("Mengunduh… Kemajuannya terlihat di notifikasi.")
-        }.onFailure { showStatus("Gagal: ${it.message ?: "perangkat ini tidak bisa mengunduh"}") }
+        runCatching { updates.download(update) }
+            .onSuccess { showStatus(DOWNLOADING) }
+            .onFailure { showStatus("Gagal: ${it.message ?: "perangkat ini tidak bisa mengunduh"}") }
     }
 
-    private fun showDownload() {
-        val update = available ?: return
+    private fun showDownload(update: Update, download: Download) {
+        if (download.running) {
+            showStatus(DOWNLOADING)
+            return
+        }
+        busy = true
         showStatus("Memeriksa berkas…")
-        Network.run({ updates.verify(downloadId, update) }) { result ->
+        Network.run({ updates.verify(download.id, update) }) { result ->
             busy = false
             downloaded = result.getOrDefault(false)
             if (isDestroyed) return@run
@@ -128,7 +136,7 @@ class SettingsActivity : Activity() {
                 updateButton.text = "Buka folder unduhan"
                 showStatus("Selesai diunduh. Ketuk notifikasinya, atau buka ${update.file} di folder Download, lalu pasang.")
             } else {
-                showStatus("Unduhan gagal. Tekan tombolnya untuk mencoba lagi.")
+                showStatus("Unduhan gagal atau berkasnya sudah dihapus. Tekan tombolnya untuk mengunduh lagi.")
             }
         }
     }
@@ -153,5 +161,9 @@ class SettingsActivity : Activity() {
     private fun note(text: String) = label(text, 13f, COLOR_MUTED).apply {
         setLineSpacing(0f, 1.25f)
         setPadding(dp(4), dp(4), 0, 0)
+    }
+
+    private companion object {
+        const val DOWNLOADING = "Mengunduh… Kemajuannya terlihat di notifikasi."
     }
 }

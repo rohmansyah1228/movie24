@@ -12,6 +12,7 @@ import android.widget.TextView
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -96,7 +97,7 @@ class SettingsTest {
 
         fun download(content: ByteArray) {
             screen.button("Unduh 9.0").performClick()
-            val id = SettingsActivity::class.java.getDeclaredField("downloadId").apply { isAccessible = true }.getLong(screen)
+            val id = Updates(context).find(update)!!.id
             val request = shadowOf(shadowOf(manager).getRequest(id))
             assertEquals("Movie24-9.0.apk", request.destination.lastPathSegment)
             request.setStatus(DownloadManager.STATUS_SUCCESSFUL)
@@ -109,5 +110,48 @@ class SettingsTest {
         download(apk)
         screen.button("Buka folder unduhan").performClick()
         assertEquals(DownloadManager.ACTION_VIEW_DOWNLOADS, shadowOf(screen).nextStartedActivity.action)
+    }
+
+    private fun tersedia(screen: SettingsActivity, update: Update) =
+        SettingsActivity::class.java.getDeclaredMethod("showUpdate", Update::class.java).apply { isAccessible = true }.invoke(screen, update)
+
+    private fun tunggu() = repeat(20) { Thread.sleep(20); idle() }
+
+    @Test fun `unduhan yang dibatalkan dari notifikasi bisa diulang`() {
+        val screen = settings()
+        val manager = context.getSystemService(DownloadManager::class.java)
+        val update = Updates.parse(info.format("a".repeat(64)))
+        tersedia(screen, update)
+        screen.button("Unduh 9.0").performClick()
+        // Android tidak mengirim kabar apa pun saat unduhan dibatalkan.
+        manager.remove(Updates(context).find(update)!!.id)
+        screen.button("Unduh 9.0").performClick()
+        tunggu()
+        assertNull("folder Download dibuka, bukan mengunduh lagi", shadowOf(screen).nextStartedActivity)
+        assertEquals(1, shadowOf(manager).requestCount)
+    }
+
+    @Test fun `keluar dari Pengaturan tidak membuat unduhan dobel`() {
+        val apk = "isi apk".toByteArray()
+        val update = Updates.parse(info.format(Updates.sha256(apk.inputStream())))
+        val manager = context.getSystemService(DownloadManager::class.java)
+        val first = settings()
+        tersedia(first, update)
+        first.button("Unduh 9.0").performClick()
+        first.finish()
+
+        val running = settings()
+        tersedia(running, update)
+        running.button("Unduh 9.0").performClick()
+        assertEquals("selagi berjalan", 1, shadowOf(manager).requestCount)
+
+        val id = Updates(context).find(update)!!.id
+        shadowOf(shadowOf(manager).getRequest(id)).setStatus(DownloadManager.STATUS_SUCCESSFUL)
+        manager.getUriForDownloadedFile(id)?.let { shadowOf(context.contentResolver).registerInputStream(it, apk.inputStream()) }
+        val done = settings()
+        tersedia(done, update)
+        tunggu()
+        done.button("Buka folder unduhan")
+        assertEquals("setelah selesai", 1, shadowOf(manager).requestCount)
     }
 }

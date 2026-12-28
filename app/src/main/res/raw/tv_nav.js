@@ -18,7 +18,7 @@
   let lastSpot = null; // Letak fokus terakhir pada halaman, bila elemennya kemudian dihapus situs.
   let focusSheet = null;
   let hostSheet = null;
-  let remote = false; // Penanda pilihan hanya untuk remote; dengan sentuhan tidak ada gunanya.
+  let remote = null; // true: tombol terakhir dari remote, false: sentuhan, null: belum dipakai.
   let typing = null; // Kolom teks yang sedang diketik (OK sudah ditekan).
 
   // --- Penelusuran yang menembus shadow DOM (komponen web, misalnya archive.org) ---
@@ -46,13 +46,20 @@
   }
 
   // Garis putih membulat dengan bayangan gelap, jadi terlihat di halaman terang maupun gelap.
+  // Bila bayangannya terpotong wadahnya, garis putih bisa hilang di halaman terang; dipakai garis biru.
   function paint() {
     if (!focusSheet) return;
     focusSheet.replaceSync(remote ? `
       :focus{outline:3px solid #fff!important;outline-offset:-3px!important;
         box-shadow:0 0 0 2px rgba(16,14,23,.45),0 4px 20px 4px rgba(16,14,23,.5)!important}
-      [data-movie24=round]:focus{border-radius:10px!important}
-      [data-movie24=plain]:focus{outline:none!important;box-shadow:none!important}` : ':focus{outline:none!important}');
+      [data-movie24~=round]:focus{border-radius:10px!important}
+      [data-movie24~=cut]:focus{outline:4px solid #3D8BFF!important;outline-offset:-4px!important}
+      [data-movie24~=plain]:focus{outline:none!important;box-shadow:none!important}` : ':focus{outline:none!important}');
+  }
+
+  function remark() {
+    const el = remote && current();
+    if (el) mark(el);
   }
 
   function useRemote(on) {
@@ -61,14 +68,31 @@
     paint();
   }
 
-  // Video atau wadah yang memenuhi layar tidak perlu penanda; sudut siku dibulatkan.
+  // Bayangan terpotong di sedikitnya tiga sisi oleh wadah yang pas dengan elemennya.
+  function shadowCut(el, r) {
+    const cut = new Set();
+    for (let e = parentOf(el); e && e !== document.body && e !== document.documentElement; e = parentOf(e)) {
+      const style = getComputedStyle(e);
+      if (style.overflowX === 'visible' && style.overflowY === 'visible') continue;
+      const b = e.getBoundingClientRect();
+      if (r.left - b.left < 2) cut.add('left');
+      if (b.right - r.right < 2) cut.add('right');
+      if (r.top - b.top < 2) cut.add('top');
+      if (b.bottom - r.bottom < 2) cut.add('bottom');
+    }
+    return cut.size >= 3;
+  }
+
+  // Pemutar yang memenuhi layar tidak perlu penanda; sudut siku dibulatkan.
   function mark(el) {
     const r = el.getBoundingClientRect();
-    if (r.width > innerWidth * 0.7 && r.height > innerHeight * 0.7) el.dataset.movie24 = 'plain';
-    else if (el.dataset.movie24 !== 'round') {
-      if (getComputedStyle(el).borderTopLeftRadius === '0px') el.dataset.movie24 = 'round';
-      else delete el.dataset.movie24;
-    }
+    const large = r.width > innerWidth * 0.7 && r.height > innerHeight * 0.7;
+    const marks = [];
+    if (large && (el.tagName === 'IFRAME' || playerVideo(el))) marks.push('plain');
+    if ((el.dataset.movie24 || '').includes('round') || getComputedStyle(el).borderTopLeftRadius === '0px') marks.push('round');
+    if (shadowCut(el, r)) marks.push('cut');
+    if (marks.length) el.dataset.movie24 = marks.join(' ');
+    else delete el.dataset.movie24;
   }
 
   function addTo(root, sheet) {
@@ -445,8 +469,9 @@
     const ok = event.key === 'Enter';
     if (!dir && !ok) return;
     const el = current();
-    // Enter dari keyboard HP saat mengetik bukan tanda pemakaian remote.
-    if (dir || !el || !el.matches(TEXT)) useRemote(true);
+    // Enter dari papan ketik HP: biarkan situs mengirim pencarian atau membuat baris baru.
+    if (ok && remote === false && el && el.matches(TEXT)) return;
+    useRemote(true);
 
     if (typing && typing === el) {
       if (el.type === 'range') {
@@ -488,8 +513,6 @@
     } else if (el.matches('input[type=checkbox],input[type=radio]')) {
       el.click(); // Browser hanya mengenal Spasi untuk kotak centang.
     } else if (el.matches(NATIVE)) {
-      // Jendela baru diblokir; tautan ke situs yang sama dibuka di halaman ini.
-      if (el.tagName === 'A' && el.target && el.origin === location.origin) el.target = '_self';
       return;
     } else {
       press(el);
@@ -497,6 +520,20 @@
     swallow(event);
   }
 
+  // Jendela baru diblokir, jadi tautan ke situs yang sama dibuka di halaman ini. Target yang menunjuk
+  // bingkai di halaman (pilihan server pemutar) dibiarkan.
+  function stayHere(event) {
+    if (!event.isTrusted && !remote) return;
+    const link = event.composedPath().find(e => e instanceof HTMLAnchorElement && e.href);
+    if (!link || link.origin !== location.origin) return;
+    const base = document.querySelector('base[target]');
+    const target = link.target || (base ? base.target : '');
+    if (!target || /^_(self|top|parent)$/i.test(target)) return;
+    if (rootsIn(document).some(root => [...root.querySelectorAll('iframe[name],frame[name]')].some(f => f.name === target))) return;
+    link.target = '_self';
+  }
+
+  addEventListener('click', stayHere, true);
   addEventListener('keydown', onKey, true);
   addEventListener('keyup', event => {
     if (!handled.delete(event.key)) return;
@@ -509,7 +546,10 @@
   document.addEventListener('fullscreenchange', () => {
     const video = fullscreenVideo();
     if (video && remote) focus(video);
+    remark();
   });
+  // Ukuran elemen terpilih berubah setelah keluar dari layar penuh.
+  addEventListener('resize', remark);
   // Fokus keluar dari iframe: lanjutkan dari posisi iframe di halaman induk.
   addEventListener('message', event => {
     const data = event.data;
@@ -517,6 +557,7 @@
     const frame = current();
     if (!frame || frame.tagName !== 'IFRAME' || frame.contentWindow !== event.source) return;
     event.stopImmediatePropagation();
+    useRemote(true);
     window.focus();
     move(data.dir, frame);
   }, true);
