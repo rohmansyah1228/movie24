@@ -1,5 +1,5 @@
-versionCode=18
-versionName=0.11.2
-file=Movie24-0.11.2.apk
-sha256=bf751b6df124f282ff49d1cddee91cc288eec8f34038892931bca724a0bda48e
-notes=Kelola sumber dihapus dari halaman browser.
+versionCode=19
+versionName=0.11.3
+file=Movie24-0.11.3.apk
+sha256=6f1f5b6da2013800b1b2dc5da89af20b0fd2d492c68ba0d8394b371b7e84ea99
+notes=Bingkai kuning untuk remote, tidak tertutup poster.
