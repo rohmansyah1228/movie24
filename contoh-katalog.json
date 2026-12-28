@@ -1,0 +1,11 @@
+{
+  "movies": [
+    {
+      "title": "Big Buck Bunny",
+      "genre": "Animasi",
+      "description": "Contoh isi katalog.",
+      "stream": "https://storage.googleapis.com/exoplayer-test-media-0/BigBuckBunny_320x180.mp4",
+      "poster": "https://contoh.com/poster/big-buck-bunny.jpg"
+    }
+  ]
+}

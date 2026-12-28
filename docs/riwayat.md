@@ -1,0 +1,117 @@
+# Riwayat pengerjaan Movie 24
+
+Catatan per tahap; bagian awal menggambarkan keadaan saat itu dan sebagian sudah berubah.
+
+Nama lama: Tuba Movie TV. Nama tampilan ada di `app/src/main/res/values/strings.xml`; logo di `drawable/logo.xml`, ikon di `drawable/ic_launcher_foreground.xml`, banner di `drawable-xxxhdpi/tv_banner.png`. ID paket tetap `id.tubapustaka.tubamovietv` supaya pembaruan tidak menghapus data.
+
+Starter project Android TV native untuk Android 10–12 (minSdk 29).
+
+## Isi tahap pertama
+- Beranda gelap bergaya layanan streaming.
+- Kartu film demo yang dapat dipilih dengan D-pad / tombol OK.
+- Fokus kartu terlihat dan membesar saat dipilih.
+- Pemutar video fullscreen memakai AndroidX Media3 ExoPlayer.
+- Sampel video HTTPS untuk menguji alur aplikasi.
+
+## Membuka project
+1. Ekstrak ZIP.
+2. Buka Android Studio.
+3. Pilih **Open** lalu pilih folder `TubaMovieTV`.
+4. Gunakan JDK 17 saat diminta.
+5. Tunggu Gradle Sync.
+6. Jalankan pada Android TV atau emulator Android TV API 29+.
+
+## Mengganti sumber video
+Tambahkan katalog JSON lewat Kelola sumber (lihat Tahap 4). Alamat `stream` harus berupa URL HTTPS langsung ke media yang Anda berhak putar, misalnya MP4 atau HLS `.m3u8`. Untuk layanan streaming pihak ketiga, gunakan API / SDK resmi dan URL playback yang diberikan secara sah; jangan memasukkan halaman web yang berisi iklan ke pemutar.
+
+## Catatan
+- Ini fondasi UI dan playback demo, belum merupakan aplikasi produksi.
+- Belum ada pencarian, favorit, DRM, subtitle eksternal, atau integrasi penyedia streaming.
+- Tidak ada pemblokir iklan umum. Aplikasi hanya menerima URL media langsung; popup/redirect dari halaman web tidak dijalankan karena tidak menggunakan browser tertanam.
+- Untuk menguji build, diperlukan Android Studio dan koneksi internet untuk mengunduh dependensi Gradle.
+
+
+## Tahap 2 — Browser TV aman
+- Tombol Browser Streaming ditambahkan di beranda.
+- Browser menerima alamat HTTPS.
+- Tombol remote OK untuk membuka alamat; tombol Back kembali ke halaman sebelumnya.
+- Popup / jendela baru diblokir.
+- Safe Browsing diaktifkan.
+- Skema non-HTTPS (misalnya intent:// atau javascript:) ditolak saat navigasi utama.
+- JavaScript dan DOM storage diaktifkan agar situs streaming modern yang sah dapat berfungsi.
+
+Batasan keamanan:
+- Ini bukan pemblokir iklan universal dan tidak menghapus iklan dari situs.
+- Tidak mengakali paywall, DRM, proteksi, atau mekanisme iklan.
+- Jangan masukkan situs yang tidak dipercaya, kata sandi, atau data pribadi.
+- Browser ini masih prototipe; untuk rilis perlu kebijakan domain, penanganan download, izin, dan pengujian keamanan lebih lanjut.
+
+
+## Tahap 3 — Pengaturan sumber
+- Menu Kelola sumber di beranda.
+- Menyimpan satu alamat HTTPS (digantikan daftar sumber di Tahap 4) dan nama sumber menggunakan SharedPreferences.
+- Tombol membuka alamat yang tersimpan di Browser TV.
+- Validasi skema HTTPS dan host sebelum menyimpan.
+- Data hanya tersimpan lokal di perangkat.
+
+
+## Tahap 4 — Multi-sumber, katalog, dan lanjutkan menonton
+- Kelola sumber menyimpan banyak sumber: tambah, ubah, hapus. Sumber dari Tahap 3 dipindahkan otomatis.
+- Dua jenis sumber: **Halaman web** (dibuka di Browser TV) dan **Katalog JSON** (tampil sebagai baris film di beranda).
+- Poster dari katalog diunduh dan disimpan sementara di memori.
+- Baris "Lanjutkan menonton": posisi terakhir disimpan lokal, maksimal 20 film. Tahan OK untuk menghapus.
+- Pemutar melanjutkan video setelah kembali dari Home, dan menampilkan pesan bila gagal.
+
+Format katalog (lihat `contoh-katalog.json`): `title` dan `stream` wajib; `genre`, `description`, dan `poster` opsional. Semua alamat harus HTTPS. Item yang tidak valid dilewati. Ukuran maksimal 4 MB.
+
+Build dan tes dari terminal: `./gradlew assembleDebug testDebugUnitTest`
+
+Belum termasuk pencarian, favorit, sinkronisasi cloud, atau pengelolaan akun penyedia streaming.
+
+
+## Tahap 5 — Browser dengan remote
+- Tombol arah berpindah antar-tautan, tombol, kolom, dan video dengan bingkai oranye; OK menekan. Tidak memakai kursor.
+- Berfungsi juga di dalam iframe bila WebView perangkat mendukung skrip awal dokumen.
+- OK pada video memutarnya layar penuh. Saat layar penuh: OK jeda/putar, kiri/kanan mundur/maju 10 detik, Back keluar.
+- Keyboard baru muncul setelah OK ditekan pada kolom teks.
+- Jendela baru diblokir; tautan "jendela baru" ke situs yang sama dibuka di halaman yang sama.
+- Skrip navigasi ada di `app/src/main/res/raw/tv_nav.js`.
+- Elemen yang menempel di layar (tombol chat, header) hanya disinggahi sekali saat naik/turun supaya fokus tidak terjebak.
+- Mendukung situs berbasis komponen web (shadow DOM terbuka), dan melanjutkan dari posisi terakhir bila situs menggambar ulang elemen yang terfokus.
+- Fokus hanya berpindah ke elemen yang benar-benar tampak; menu tersembunyi dan isi di balik lapisan persetujuan dilewati.
+- Penggeser (slider): OK, geser dengan tombol arah, lalu OK lagi untuk selesai.
+- Tautan `http://` otomatis dicoba lewat HTTPS.
+
+
+## Tahap 6 — Tampilan baru
+- Beranda menampilkan gambar besar, judul, dan ringkasan film yang sedang dipilih.
+- Baris: Lanjutkan menonton, katalog Anda, Film gratis, dan Situs.
+- Bilah alamat browser tersembunyi selama halaman ditelusuri; tekan Atas di puncak halaman untuk memunculkannya.
+- Pemutar menampilkan judul film dan tombol subtitle.
+
+Kredit: Sintel, Tears of Steel, dan Big Buck Bunny © Blender Foundation, lisensi Creative Commons Attribution. Gambar poster diambil dari film tersebut dan dipotong. Font Plus Jakarta Sans memakai SIL Open Font License (`licenses/PlusJakartaSans-OFL.txt`).
+
+
+## Tahap 7 — Simpan halaman dari situs
+- Tombol **Simpan** di browser menaruh halaman yang sedang dibuka di beranda, lengkap dengan judul dan sampul yang disediakan situsnya. Kartunya membuka kembali halaman itu di browser. Tahan OK (atau tahan jari) pada kartu untuk menghapus.
+- Tahan tombol Back di browser untuk memunculkan kolom alamat dan tombol Simpan.
+- Dapat dipakai di HP: layar penuh, bilah alamat selalu tampak, dan ringkasan film terisi tanpa remote.
+
+
+## Tahap 8 — Film dari situs di beranda
+- Situs yang ditambahkan di Kelola sumber dibaca halaman depannya, lalu judul dan posternya tampil sebagai baris film. Menekan film membuka halamannya di situs; videonya tidak diambil aplikasi.
+- Pembacaan memakai WebView tersembunyi (`SiteFilms.kt`, `res/raw/site_films.js`), satu situs setiap kali, dan diulang bila daftarnya lebih lama dari 3 jam.
+- Situs yang tidak memakai tautan biasa untuk filmnya, atau meminta login lebih dulu, tidak terbaca; barisnya menampilkan tombol Buka situs.
+- Bilah browser tersembunyi. Di HP, tombol titik tiga di kanan bawah memunculkannya; di TV, tahan Back.
+
+### Perbaikan 0.8.1
+Pemeriksaan bug atas Tahap 8. Setiap bug punya tes di `BugHuntTest.kt`.
+
+## Tahap 9 — Poster tegak dan pilihan situs di browser
+- Film dari situs dengan gambar panjang ke bawah dikumpulkan di satu baris dengan kartu tegak; gambar lebar di baris "Lainnya". Di baris lain, gambar tegak ditampilkan utuh, tidak dipotong.
+- Layar awal browser menampilkan situs dan film tersimpan sebagai pilihan, ditambah tombol Kelola sumber.
+
+## Tahap 10 — Pengaturan dan pembaruan
+- Tombol Pengaturan di kanan atas beranda: Kelola sumber, Perbarui daftar film, dan Periksa pembaruan.
+- Pembaruan aplikasi dibaca dari Releases repositori GitHub **publik** `rohmansyah1228/movie24`; alamatnya bisa diganti di Pengaturan. Cara merilis: naikkan `versionCode` dan `versionName`, bangun APK, lalu buat Release dengan tag yang sama dengan `versionName` (misalnya `v0.11.0`) dan lampirkan berkas `.apk`.
+- Semua APK harus ditandatangani dengan kunci yang sama. Simpan cadangan kuncinya dan jangan unggah ke repositori.

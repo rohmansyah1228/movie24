@@ -1,0 +1,355 @@
+package id.tubapustaka.tubamovietv
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Rect
+import android.net.Uri
+import android.os.Looper
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.TextView
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [29], qualifiers = "w960dp-h540dp-land-television-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class RegressionTest {
+    private val context: Context get() = RuntimeEnvironment.getApplication()
+
+    @Before fun remoteMode() = InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+    private fun waitForNetwork() = repeat(20) { Thread.sleep(50); idle() }
+    private fun views(root: View): List<View> =
+        listOf(root) + if (root is ViewGroup) (0 until root.childCount).flatMap { views(root.getChildAt(it)) } else emptyList()
+    private fun Activity.all() = views(window.decorView)
+    private fun Activity.button(text: String) = all().filterIsInstance<TextView>().first { it.text.toString() == text }
+    private fun View.pixels(): IntArray {
+        val bitmap = Bitmap.createBitmap(rootView.width, rootView.height, Bitmap.Config.ARGB_8888)
+        rootView.draw(Canvas(bitmap))
+        val (x, y) = IntArray(2).also(::getLocationInWindow)
+        return IntArray(width * height).also {
+            bitmap.getPixels(it, 0, width, x, y, width, height)
+            assertTrue("gambar kosong", it.toSet().size > 1)
+        }
+    }
+
+    @Test fun `nilai null di katalog bukan teks null`() {
+        val movies = Catalog.parse(
+            """[{"title":"A","genre":null,"description":null,"poster":null,"stream":"https://a.invalid/1.mp4"},
+                {"title":null,"stream":"https://a.invalid/2.mp4"}]"""
+        )
+        assertEquals(listOf(Movie("A", "", "", "https://a.invalid/1.mp4")), movies)
+    }
+
+    @Test fun `alamat katalog dengan spasi tetap diterima`() {
+        val movies = Catalog.parse("""[{"title":"A","stream":"https://a.invalid/film satu.mp4"}]""")
+        assertEquals(listOf("https://a.invalid/film%20satu.mp4"), movies.map { it.streamUrl })
+    }
+
+    @Test fun `keyboard ditutup setelah alamat dibuka`() {
+        val browser = Robolectric.buildActivity(BrowserActivity::class.java).setup().get()
+        val address = browser.all().filterIsInstance<EditText>().first()
+        val ime = browser.getSystemService(InputMethodManager::class.java)
+        ime.showSoftInput(address, 0)
+        assertTrue(shadowOf(ime).isSoftInputVisible)
+        address.setText("a.invalid")
+        address.onEditorAction(EditorInfo.IME_ACTION_GO)
+        assertFalse(shadowOf(ime).isSoftInputVisible)
+    }
+
+    @Test fun `fokus bilah alamat browser terlihat`() {
+        val browser = Robolectric.buildActivity(BrowserActivity::class.java).setup().get()
+        idle()
+        val go = browser.button("Buka")
+        val address = browser.all().filterIsInstance<EditText>().first()
+        address.isCursorVisible = false
+        address.requestFocus()
+        val addressFocused = address.pixels()
+        val goNormal = go.pixels()
+        go.requestFocus()
+        assertFalse("Buka", goNormal.contentEquals(go.pixels()))
+        assertFalse("alamat", addressFocused.contentEquals(address.pixels()))
+    }
+
+    @Test fun `halaman web bertahan saat remote bluetooth tersambung ulang`() {
+        val controller = Robolectric.buildActivity(
+            BrowserActivity::class.java,
+            Intent().putExtra(BrowserActivity.EXTRA_URL, "https://a.invalid")
+        ).setup()
+        val before = controller.get().all().filterIsInstance<WebView>().single()
+        controller.configurationChange(Configuration(context.resources.configuration).apply {
+            keyboard = Configuration.KEYBOARD_QWERTY
+            navigation = Configuration.NAVIGATION_DPAD
+        })
+        assertSame(before, controller.get().all().filterIsInstance<WebView>().single())
+    }
+
+    @Test fun `browser tidak ikut mati saat proses halaman mati`() {
+        val browser = Robolectric.buildActivity(BrowserActivity::class.java).setup().get()
+        val web = browser.all().filterIsInstance<WebView>().single()
+        assertTrue(web.webViewClient.onRenderProcessGone(web, null))
+        assertTrue(browser.isFinishing)
+    }
+
+    @Test fun `kartu terfokus tetap terlihat setelah baris katalog berubah tinggi`() {
+        val store = SourceStore(context)
+        repeat(8) { store.save(Source("$it", "K$it", "https://localhost:1/$it.json", SourceType.CATALOG)) }
+        val home = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        waitForNetwork()
+        assertTrue(home.all().filterIsInstance<TextView>().any { it.text.endsWith("gagal dimuat") })
+        val focused = home.window.currentFocus!!
+        val visible = Rect()
+        assertTrue(focused.getGlobalVisibleRect(visible))
+        assertTrue("terlihat ${visible.height()} dari ${focused.height}", visible.height() >= focused.height)
+    }
+
+    @Test fun `hapus riwayat di tengah menjaga fokus di baris riwayat`() {
+        val history = HistoryStore(context)
+        (1..3).forEach { history.record(Movie("Film $it", "", "", "https://a.invalid/$it.mp4"), 40_000, 100_000) }
+        val home = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        idle()
+        val middle = home.all().first { it.contentDescription == "Film 2" }
+        middle.requestFocus()
+        middle.performLongClick()
+        waitForNetwork()
+        assertEquals(2, history.all().size)
+        val focus = home.window.currentFocus?.contentDescription
+        assertTrue("fokus: $focus", focus == "Film 1" || focus == "Film 3")
+    }
+
+    @Test fun `fokus kembali ke ubin tambah setelah sumber ditambah`() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val home = controller.get()
+        idle()
+        home.all().last { it is TextView && it.text.toString() == "Tambah situs" }.requestFocus()
+        home.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_DOWN))
+        controller.pause().stop()
+        SourceStore(context).save(Source("1", "Web", "https://a.invalid", SourceType.WEB))
+        controller.restart().start().resume()
+        idle()
+        assertEquals("Tambah situs", (home.window.currentFocus as? TextView)?.text?.toString())
+    }
+
+    @Test fun `poster kartu yang sudah lewat tidak diunduh`() {
+        val connections = AtomicInteger()
+        ServerSocket(0, 50, InetAddress.getByName("localhost")).use { server ->
+            thread(isDaemon = true) {
+                runCatching {
+                    while (true) {
+                        val socket = server.accept()
+                        connections.incrementAndGet()
+                        thread(isDaemon = true) { Thread.sleep(150); socket.close() }
+                    }
+                }
+            }
+            val view = ImageView(context)
+            repeat(30) { Posters.into(view, "https://localhost:${server.localPort}/$it.png", 100) }
+            Thread.sleep(3_000)
+        }
+        assertTrue("koneksi: $connections", connections.get() in 1..10)
+    }
+
+    @Test fun `tombol kanan di ujung baris tidak pindah ke baris lain`() {
+        HistoryStore(context).record(Movie("Film 1", "", "", "https://a.invalid/1.mp4"), 40_000, 100_000)
+        val home = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        idle()
+        val card = home.window.currentFocus!!
+        assertEquals("Film 1", card.contentDescription)
+        listOf(View.FOCUS_RIGHT, View.FOCUS_LEFT).forEach { direction ->
+            assertSame(card, card.focusSearch(direction) ?: card)
+        }
+    }
+
+    @Test fun `tautan http dinaikkan ke https tanpa berputar terus`() {
+        val browser = Robolectric.buildActivity(BrowserActivity::class.java).setup().get()
+        val web = browser.all().filterIsInstance<WebView>().single()
+        fun open(url: String, redirect: Boolean = false) =
+            web.webViewClient.shouldOverrideUrlLoading(web, request(url, redirect))
+        assertTrue(open("http://a.invalid/x?y=1"))
+        assertEquals("https://a.invalid/x?y=1", shadowOf(web).lastLoadedUrl)
+        web.loadUrl("https://b.invalid")
+        assertTrue(open("http://a.invalid/x?y=1", redirect = true))
+        assertEquals("https://b.invalid", shadowOf(web).lastLoadedUrl)
+        assertFalse(open("https://a.invalid"))
+        assertTrue(open("intent://a.invalid"))
+    }
+
+    private fun request(url: String, redirect: Boolean) = object : WebResourceRequest {
+        override fun getUrl() = Uri.parse(url)
+        override fun isForMainFrame() = true
+        override fun isRedirect() = redirect
+        override fun hasGesture() = true
+        override fun getMethod() = "GET"
+        override fun getRequestHeaders() = emptyMap<String, String>()
+    }
+
+    @Test fun `alamat panjang tidak mempersempit halaman`() {
+        val browser = Robolectric.buildActivity(BrowserActivity::class.java).setup().get()
+        idle()
+        val web = browser.all().filterIsInstance<WebView>().single()
+        val address = browser.all().filterIsInstance<EditText>().first()
+        // WebView tiruan selalu berukuran nol; yang diukur adalah ruang yang disediakan untuknya.
+        val space = web.parent as View
+        val height = space.height
+        browser.button("Buka").requestFocus()
+        web.loadUrl("https://a.invalid/?q=" + "abc".repeat(300))
+        web.webViewClient.onPageFinished(web, web.url)
+        address.requestFocus()
+        idle()
+        assertTrue(address.text.startsWith("https://a.invalid"))
+        assertTrue("tinggi $height", height > 0)
+        assertEquals(1, address.lineCount)
+        assertEquals(height, space.height)
+    }
+
+    @Test fun `menahan Back memunculkan bilah alamat tanpa mundur`() {
+        val browser = Robolectric.buildActivity(BrowserActivity::class.java).setup().get()
+        val web = browser.all().filterIsInstance<WebView>().single()
+        listOf("1", "2", "3").forEach { shadowOf(web).pushEntryToHistory("https://a.invalid/$it") }
+        (0..5).forEach {
+            browser.dispatchKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, it))
+        }
+        browser.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK))
+        assertEquals("https://a.invalid/3", web.url)
+        assertTrue(browser.all().filterIsInstance<EditText>().first().isFocused)
+        listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).forEach {
+            browser.dispatchKeyEvent(KeyEvent(it, KeyEvent.KEYCODE_BACK))
+        }
+        assertTrue(web.canGoForward())
+        assertFalse(browser.isFinishing)
+    }
+
+    @Test fun `OK dua kali tidak membuka dua pemutar`() {
+        val info = context.packageManager
+            .getPackageInfo(context.packageName, PackageManager.GET_ACTIVITIES).activities!!
+        listOf("PlayerActivity", "BrowserActivity", "SourceSettingsActivity").forEach { name ->
+            assertEquals(name, ActivityInfo.LAUNCH_SINGLE_TOP, info.first { it.name.endsWith(name) }.launchMode)
+        }
+    }
+
+    @Test fun `bilah alamat sembunyi saat menelusuri dan kembali saat halaman gagal`() {
+        val browser = Robolectric.buildActivity(
+            BrowserActivity::class.java, Intent().putExtra(BrowserActivity.EXTRA_URL, "https://a.invalid")
+        ).setup().get()
+        idle()
+        val web = browser.all().filterIsInstance<WebView>().single()
+        val address = browser.all().filterIsInstance<EditText>().first()
+        // WebView tiruan Robolectric tidak bisa difokuskan, jadi pemberitahuannya dikirim langsung.
+        web.onFocusChangeListener.onFocusChange(web, true)
+        assertFalse(address.isShown)
+        web.webViewClient.onReceivedError(web, request("https://a.invalid", false), null)
+        idle()
+        assertTrue(address.isShown)
+        assertTrue(address.isFocused)
+    }
+
+    @Test fun `judul baris yang terfokus ikut terlihat`() {
+        repeat(3) { SourceStore(context).save(Source("$it", "K$it", "https://localhost:1/$it.json", SourceType.CATALOG)) }
+        val home = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        waitForNetwork()
+        val visible = Rect()
+        fun checkHeading() {
+            val heading = home.button("Film gratis")
+            assertTrue(heading.getGlobalVisibleRect(visible))
+            assertEquals(heading.height, visible.height())
+        }
+        checkHeading()
+        home.all().last { it is TextView && it.text.toString() == "Tambah situs" }.requestFocus()
+        waitForNetwork()
+        checkHeading()
+    }
+
+    @Test fun `film gratis di riwayat tetap memakai poster bawaan`() {
+        FreeMovies.all.forEach { movie ->
+            HistoryStore(context).record(movie, 40_000, 100_000)
+            assertEquals(FreeMovies.posterOf(movie), FreeMovies.posterOf(HistoryStore(context).all().first().movie))
+        }
+        assertEquals(3, FreeMovies.all.mapNotNull(FreeMovies::posterOf).toSet().size)
+    }
+
+    @Test fun `halaman yang disimpan dari browser tampil dan bisa dihapus di beranda`() {
+        val browser = Robolectric.buildActivity(
+            BrowserActivity::class.java, Intent().putExtra(BrowserActivity.EXTRA_URL, "https://a.invalid/drama/1")
+        ).setup().get()
+        val web = browser.all().filterIsInstance<WebView>().single()
+        web.webViewClient.onPageFinished(web, web.url)
+        browser.button("Simpan").performClick()
+        // Logo situs diperiksa lewat jaringan, yang di sini selalu gagal.
+        shadowOf(web).lastEvaluatedJavascriptCallback
+            .onReceiveValue("""{"title":" Drama \n Satu ","image":"https://a.invalid/1.jpg"}""")
+        waitForNetwork()
+        browser.button("Tersimpan")
+        val saved = SourceStore(context).all().single()
+        assertEquals(listOf("Drama Satu", "https://a.invalid/drama/1", "https://a.invalid/1.jpg"), listOf(saved.name, saved.url, saved.imageUrl))
+
+        val home = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        idle()
+        val card = home.all().first { it.contentDescription == "Drama Satu, a.invalid" }
+        card.performClick()
+        val next = shadowOf(home).nextStartedActivity
+        assertEquals(BrowserActivity::class.java.name, next.component?.className)
+        assertEquals("https://a.invalid/drama/1", next.getStringExtra(BrowserActivity.EXTRA_URL))
+        card.performLongClick()
+        idle()
+        assertTrue(SourceStore(context).all().isEmpty())
+    }
+
+    @Test fun `nama situs dibuang dari judul halaman`() {
+        fun title(text: String, url: String) = SavedPage.parse(org.json.JSONObject().put("title", text).toString(), url).title
+        assertEquals("Aku dan Masa Mudaku EP1", title("Aku dan Masa Mudaku EP1 | WeTV", "https://wetv.vip/id/play/1"))
+        assertEquals("Big Buck Bunny : Free Download", title("Big Buck Bunny : Free Download : Internet Archive", "https://archive.org/details/x"))
+        assertEquals("Spider-Man - Bagian 2", title("Spider-Man - Bagian 2", "https://wetv.vip/x"))
+        val image = SavedPage.parse("""{"title":"A","image":"https://a.invalid/1?f=webp&amp;r=us"}""", "https://a.invalid").imageUrl
+        assertEquals("https://a.invalid/1?f=webp&r=us", image)
+    }
+
+    @Test fun `data halaman yang rusak tetap bisa disimpan`() {
+        listOf(null, "null", "\"teks\"", "{", """{"title":"","image":"javascript:x"}""").forEach {
+            assertEquals(SavedPage("a.invalid", null), SavedPage.parse(it, "https://www.a.invalid/x"))
+        }
+    }
+
+    /** Ukuran layar HP pada tangkapan layar pengguna. */
+    @Config(qualifiers = "w833dp-h385dp-land-xhdpi")
+    @Test fun `beranda di HP terisi tanpa remote dan satu baris film utuh`() {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
+        val home = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        idle()
+        assertTrue(home.all().filterIsInstance<TextView>().any { it.isShown && it.textSize > 60 && it.text == "Sintel" })
+        val visible = Rect()
+        val card = home.all().first { it.contentDescription?.startsWith("Sintel") == true }
+        assertTrue(card.getGlobalVisibleRect(visible))
+        assertEquals(card.height, visible.height())
+    }
+}
