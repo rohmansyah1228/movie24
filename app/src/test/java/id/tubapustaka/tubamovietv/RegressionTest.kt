@@ -347,6 +347,8 @@ class RegressionTest {
         val again = open(browser.intent)
         assertTrue("gambar halaman ditahan", again.web().settings.blockNetworkImage)
         assertEquals(1500.0, again.bridge().call("resumeAt", 6000.4))
+        assertEquals("server lain, panjangnya berselisih sedikit", 1500.0, again.bridge().call("resumeAt", 6020.0))
+        assertEquals("selisihnya terlalu besar", 0.0, again.bridge().call("resumeAt", 6060.0))
         assertEquals("video lain", 0.0, again.bridge().call("resumeAt", 3000.0))
         again.web().loadUrl("https://a.invalid/film/8")
         again.web().webViewClient.doUpdateVisitedHistory(again.web(), "https://a.invalid/film/8", false)

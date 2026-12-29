@@ -32,6 +32,15 @@
   let reportedAt = 0;
   let judged = {}; // Penilaian terakhir apakah elemen besar yang dipilih adalah pemutar.
   let remote = null; // true: tombol terakhir dari remote, false: sentuhan, null: belum dipakai.
+  let panel = null; // Kontrol Movie 24 di atas video layar penuh.
+  let siteMenu = false; // Pengguna sedang memakai tombol milik situs di layar penuh.
+  let siteOpening = false; // Menunggu tombol situs muncul.
+  let siteTimer = 0;
+  let siteUsedAt = 0;
+  let lifted = []; // Bilah tombol situs yang ditampakkan paksa, beserta gaya aslinya.
+  let inline = null; // Video yang memakai panel tanpa layar penuh, karena situsnya melarang.
+  let shownVideo = null; // Video terakhir yang diberi panel.
+  let plainVideo = null; // Video yang kontrol bawaannya disembunyikan selama panel dipakai.
   let typing = null; // Kolom teks yang sedang diketik (OK sudah ditekan).
 
   // --- Penelusuran yang menembus shadow DOM (komponen web, misalnya archive.org) ---
@@ -210,8 +219,278 @@
     }, 1500);
   }
 
+  // --- Kontrol Movie 24: satu tampilan untuk semua situs selama video layar penuh. Pilihannya tidak
+  // memakai fokus halaman, karena situs sering merebut fokus itu. ---
+
+  const SPEEDS = [1, 1.25, 1.5, 0.75];
+
+  // Video layar penuh yang bisa diberi panel, atau null bila tombol situs yang dipakai.
+  function panelVideo() {
+    if (!remote || siteMenu) return null;
+    const video = fullscreenVideo();
+    if (!video) return inlineVideo();
+    // WebView lama tidak bisa menggambar apa pun di atas elemen video yang layar penuh sendiri.
+    return document.documentElement.showPopover || deepFullscreen() !== video ? video : null;
+  }
+
+  function inlineVideo() {
+    if (inline && (!inline.isConnected || deepFullscreen())) inline = null;
+    return inline;
+  }
+
+  // Layar penuh ditolak, biasanya karena situs tidak mengizinkannya untuk iframe pemutarnya.
+  function playInline(video) {
+    if (!remote || deepFullscreen()) return;
+    inline = video;
+    if (current() !== video) focus(video);
+    showPanel();
+  }
+
+  function leaveInline() {
+    inline = null;
+    dropPanel();
+  }
+
+  // Trek 'hidden' digambar sendiri oleh situs; menyalakannya akan membuat subtitle dobel.
+  function subtitles(video) {
+    return [...video.textTracks].filter(t => /subtitles|captions/.test(t.kind) && t.mode !== 'hidden');
+  }
+
+  function panelButtons(video) {
+    const film = Number.isFinite(video.duration);
+    const list = [{ id: 'play', text: video.error ? 'Coba lagi' : video.ended ? 'Putar ulang' : video.paused ? 'Putar' : 'Jeda', run: () => togglePlay(video) }];
+    if (film) {
+      list.push({ id: 'back', text: '◀◀ 10', run: held => skip(video, false, held), hold: true });
+      list.push({ id: 'next', text: '10 ▶▶', run: held => skip(video, true, held), hold: true });
+    }
+    const silent = video.muted || !video.volume;
+    list.push({ id: 'sound', text: silent ? 'Suara: mati' : 'Suara: nyala', run: () => {
+      video.muted = !silent;
+      if (silent && !video.volume) video.volume = 1;
+    } });
+    const tracks = subtitles(video);
+    if (tracks.length) {
+      const now = tracks.findIndex(t => t.mode === 'showing');
+      list.push({ id: 'text', text: 'Subtitle: ' + (now < 0 ? 'mati' : tracks[now].label || tracks[now].language || now + 1), run: () => {
+        tracks.forEach((t, i) => { t.mode = i === now + 1 ? 'showing' : 'disabled'; });
+      } });
+    }
+    if (film) {
+      list.push({ id: 'speed', text: `Kecepatan: ${String(video.playbackRate).replace('.', ',')}x`, run: () => {
+        video.playbackRate = SPEEDS[(SPEEDS.indexOf(video.playbackRate) + 1) % SPEEDS.length];
+      } });
+    }
+    if (video === inline && document.fullscreenEnabled) list.push({ id: 'full', text: 'Layar penuh', run: () => playFullscreen(video) });
+    if (deepFullscreen() !== video) list.push({ id: 'site', text: 'Menu situs', run: () => openSiteMenu(video) });
+    return list;
+  }
+
+  function togglePlay(video) {
+    // Alamat video sering sudah kedaluwarsa, jadi pemutarnya dimuat ulang supaya situs memberi yang baru.
+    if (video.error) reloadPlayer();
+    else if (video.paused) video.play().catch(() => {});
+    else video.pause();
+  }
+
+  // Tombol milik situs, misalnya pilihan kualitas atau lewati iklan. Atas kembali ke video.
+  // Pemutar menyembunyikan tombolnya sampai tetikus bergerak, jadi gerakan itu ditiru dulu.
+  function openSiteMenu(video) {
+    hidePanel();
+    inline = null;
+    siteMenu = true;
+    siteOpening = true;
+    siteUsedAt = Date.now();
+    wakeControls(video);
+    clearInterval(siteTimer);
+    siteTimer = setInterval(tendSiteMenu, 1000);
+    setTimeout(() => {
+      siteOpening = false;
+      if (!siteMenu) return;
+      const el = firstSiteButton(video);
+      if (el) { focus(el); return; }
+      closeSiteMenu();
+      showLabel('Tidak ada tombol situs yang bisa dipilih', video);
+    }, 400);
+  }
+
+  // Sebagian pemutar menampakkan tombolnya dengan :hover, yang tidak bisa ditiru dari skrip.
+  function lift(el) {
+    for (let e = el; e && e !== deepFullscreen(); e = parentOf(e)) {
+      if (Number(getComputedStyle(e).opacity) >= 0.05) continue;
+      lifted.push([e, e.style.getPropertyValue('opacity'), e.style.getPropertyPriority('opacity')]);
+      e.style.setProperty('opacity', '1', 'important');
+    }
+  }
+
+  function closeSiteMenu() {
+    siteMenu = false;
+    clearInterval(siteTimer);
+    lifted.forEach(([e, value, priority]) => e.style.setProperty('opacity', value, priority));
+    lifted = [];
+  }
+
+  // Tombol situs dijaga tetap tampak selama dipakai. Yang ditinggalkan kembali ke film.
+  function tendSiteMenu() {
+    const video = fullscreenVideo();
+    if (!video) { closeSiteMenu(); return; }
+    if (Date.now() - siteUsedAt > 20000 && document.hasFocus()) focus(video);
+    else wakeControls(video);
+  }
+
+  function wakeControls(video) {
+    const r = video.getBoundingClientRect();
+    // Sebagian pemutar mengabaikan gerakan yang letaknya sama dengan sebelumnya.
+    const shift = Date.now() / 100 % 20;
+    const at = { clientX: r.left + r.width / 2 + shift, clientY: r.top + r.height / 2 + shift };
+    const options = { bubbles: true, composed: true, view: window, ...at, screenX: at.clientX, screenY: at.clientY };
+    video.dispatchEvent(new PointerEvent('pointermove', { ...options, pointerType: 'mouse' }));
+    video.dispatchEvent(new MouseEvent('mouseover', options));
+    video.dispatchEvent(new MouseEvent('mousemove', options));
+  }
+
+  // Lewati iklan lebih dulu, lalu dialog di tengah, lalu tombol di bilah. Putar dan garis waktu sudah ada di panel.
+  function firstSiteButton(video) {
+    const v = video.getBoundingClientRect();
+    const rank = el => {
+      const name = `${el.id} ${el.getAttribute('class') || ''} ${el.getAttribute('aria-label') || ''} ${el.textContent.slice(0, 40)}`;
+      if (/skip.?ad|lewati|skip$/i.test(name)) return 0;
+      return el.matches(SLIDER) || /\bplay|poster|putar|progress|seek|bar-wrap|current-time/i.test(name) ? 2 : 1;
+    };
+    const far = r => Math.hypot(r.left + r.width / 2 - v.left - v.width / 2, r.top + r.height / 2 - v.top - v.height / 2);
+    const list = candidates(true).filter(({ el, r }) => el !== video && !holds(el, video) && inView(r))
+      .map(({ el, r }) => ({ el, rank: rank(el) + (transparent(el) ? 3 : 0), far: far(r) }));
+    return (list.sort((a, b) => a.rank - b.rank || a.far - b.far)[0] || {}).el;
+  }
+
+  // Gaya dipasang satu per satu, karena banyak situs melarang <style> lewat kebijakan keamanannya.
+  function part(parent, look) {
+    const el = document.createElement('div');
+    for (const name in look) el.style.setProperty(name, look[name]);
+    parent.append(el);
+    return el;
+  }
+
+  function makePanel() {
+    const el = makeLayer('panel', {
+      left: '0', bottom: '0', width: '100vw', 'max-width': 'none', padding: '9vh 5vw 4vh', border: '0',
+      color: '#fff', font: '600 max(3vh,13px) sans-serif', overflow: 'hidden',
+      background: 'linear-gradient(transparent,rgba(16,14,23,.92) 32%,rgb(16,14,23))'
+    });
+    // Tertutup, supaya gaya dan skrip situs tidak menyentuh isinya.
+    const inside = el.attachShadow({ mode: 'closed' });
+    const status = part(inside, { 'margin-bottom': '2vh', display: 'none' });
+    const line = part(inside, { display: 'flex', 'align-items': 'center', gap: '2vw' });
+    const at = part(line, { 'min-width': '4.5em' });
+    const track = part(line, { flex: '1', height: '1.4vh', 'border-radius': '1vh', background: 'rgba(255,255,255,.28)' });
+    const done = part(track, { height: '100%', width: '0', 'border-radius': '1vh', background: '#FFB52E' });
+    const total = part(line, { 'min-width': '4.5em', 'text-align': 'right' });
+    const row = part(inside, { display: 'flex', 'flex-wrap': 'wrap', gap: '1.6vh .9vw', 'margin-top': '3vh' });
+    return { el, status, at, track, done, total, row, chosen: null, timer: 0, ticker: 0 };
+  }
+
+  function drawPanel() {
+    const video = panelVideo();
+    if (!video) { hidePanel(); return; }
+    const film = Number.isFinite(video.duration) && video.duration > 0;
+    const now = seeking && seeking.video === video ? seeking.target : video.currentTime;
+    const live = video.duration === Infinity;
+    // Tanpa keterangan, layar hitam tidak bisa dibedakan antara rusak dan masih memuat.
+    const status = video.error ? 'Video gagal dimuat. Tekan OK untuk mencoba lagi, atau Back untuk memilih server lain.'
+      : !film && !live || !video.paused && video.readyState < 3 ? 'Memuat…' : '';
+    panel.status.textContent = status;
+    panel.status.style.setProperty('display', status ? 'block' : 'none');
+    panel.at.textContent = film ? clock(now) : live ? 'Langsung' : '';
+    panel.total.textContent = film ? clock(video.duration) : '';
+    panel.track.style.setProperty('visibility', film ? 'visible' : 'hidden');
+    panel.track.style.setProperty('outline', panel.chosen ? 'none' : '3px solid #FFB52E');
+    panel.track.style.setProperty('outline-offset', '4px');
+    panel.done.style.setProperty('width', film ? Math.min(100, now / video.duration * 100) + '%' : '0');
+    const buttons = panelButtons(video);
+    if (panel.chosen && !buttons.some(b => b.id === panel.chosen)) panel.chosen = buttons[0].id;
+    while (panel.row.children.length > buttons.length) panel.row.lastChild.remove();
+    while (panel.row.children.length < buttons.length) {
+      part(panel.row, { padding: '1.3vh 1.2vw', 'border-radius': '1.6vh', 'white-space': 'nowrap' });
+    }
+    buttons.forEach((button, i) => {
+      const box = panel.row.children[i];
+      const on = button.id === panel.chosen;
+      if (box.textContent !== button.text) box.textContent = button.text;
+      box.style.setProperty('background', on ? '#FFB52E' : 'rgba(255,255,255,.16)');
+      box.style.setProperty('color', on ? '#100E17' : '#fff');
+    });
+  }
+
+  function showPanel() {
+    const video = panelVideo();
+    if (!video) return;
+    if (!panel) panel = makePanel();
+    shownVideo = video;
+    if (video.controls) {
+      plainVideo = video;
+      video.controls = false;
+    }
+    const home = ringHome(video, panel.el);
+    if (panel.el.parentNode !== home) home.appendChild(panel.el);
+    panel.el.style.setProperty('display', 'block', 'important');
+    try {
+      if (panel.el.showPopover && !panel.el.matches(':popover-open')) panel.el.showPopover();
+    } catch (_) { /* Tetap tampil lewat z-index. */ }
+    drawPanel();
+    clearInterval(panel.ticker);
+    panel.ticker = setInterval(drawPanel, 500);
+    clearTimeout(panel.timer);
+    panel.timer = setTimeout(restPanel, 5000);
+  }
+
+  // Selama dijeda panel tetap tampak, supaya jelas filmnya berhenti dan sampai mana.
+  function restPanel() {
+    const video = panelVideo();
+    if (video && (video.paused && !video.ended || video.error || seeking)) panel.timer = setTimeout(restPanel, 1000);
+    else hidePanel();
+  }
+
+  function hidePanel() {
+    if (!panel) return;
+    clearInterval(panel.ticker);
+    clearTimeout(panel.timer);
+    panel.chosen = null;
+    panel.el.style.setProperty('display', 'none', 'important');
+    try { if (panel.el.hidePopover) panel.el.hidePopover(); } catch (_) { /* Sudah tertutup. */ }
+  }
+
+  // Keluar dari layar penuh atau beralih ke sentuhan: kembalikan kontrol milik situs.
+  function dropPanel() {
+    hidePanel();
+    closeSiteMenu();
+    inline = null;
+    if (plainVideo) plainVideo.controls = true;
+    plainVideo = null;
+  }
+
+  function panelKey(video, dir, held) {
+    const buttons = panelButtons(video);
+    const at = panel ? buttons.findIndex(b => b.id === panel.chosen) : -1;
+    showPanel();
+    if (at < 0) {
+      if (dir === 'left' || dir === 'right') skip(video, dir === 'right', held);
+      else if (dir === 'down') panel.chosen = buttons[0].id;
+      else if (dir === 'up' && video === inline) {
+        leaveInline();
+        move('up', video);
+        return;
+      } else if (!dir && !held) togglePlay(video);
+    } else if (dir === 'left' || dir === 'right') {
+      // Berputar, supaya "Menu situs" di ujung kanan cukup sekali Kiri dari tombol pertama.
+      panel.chosen = buttons[(at + (dir === 'right' ? 1 : -1) + buttons.length) % buttons.length].id;
+    } else if (dir === 'up') panel.chosen = null;
+    else if (!dir && (!held || buttons[at].hold)) buttons[at].run(held);
+    // Tombol "Menu situs" menutup panelnya sendiri.
+    if (!siteMenu) drawPanel();
+  }
+
   function useRemote(on) {
     if (remote === on) return;
+    if (!on) dropPanel();
     remote = on;
     clearInterval(ringTimer);
     // Halaman bisa bergeser sendiri, misalnya korsel atau gambar yang baru dimuat.
@@ -221,7 +500,8 @@
 
   // Video latar yang berputar sendiri tanpa suara bukan tontonan.
   function decorative(video) {
-    return video.loop && video.muted && !video.controls;
+    // Tontonan yang dibisukan dari panel tetap tontonan.
+    return video !== shownVideo && video.loop && video.muted && !video.controls;
   }
 
   function usable(el) {
@@ -345,6 +625,7 @@
 
   // Menggulir elemen ke layar. Bila ternyata tetap tidak tampak, posisi gulir dikembalikan.
   function reveal(el) {
+    if (siteMenu && transparent(el) && !(current() && transparent(current()))) return false;
     if (deepFullscreen()) return true; // Kontrol pemutar sering disembunyikan sampai dipakai.
     const wasInView = inView(rectOf(el));
     if (wasInView && transparent(el)) return false;
@@ -465,6 +746,11 @@
       el.inputMode = 'none';
     }
     typing = null;
+    if (siteMenu && el === fullscreenVideo()) {
+      closeSiteMenu();
+      showPanel();
+    }
+    if (siteMenu) lift(el);
     hideOwnOutline(el);
     note(el);
     el.focus({ preventScroll: true });
@@ -502,7 +788,8 @@
   function playFullscreen(video) {
     const box = playerBox(video);
     const result = box.requestFullscreen && box.requestFullscreen();
-    if (result) result.then(() => { if (box !== video) setTimeout(fillScreen, 300, video, box); }, () => {});
+    if (result) result.then(() => { if (box !== video) setTimeout(fillScreen, 300, video, box); }, () => playInline(video));
+    else setTimeout(playInline, 300, video);
     const playing = video.play();
     if (playing) playing.catch(() => {});
   }
@@ -512,6 +799,8 @@
     const v = video.getBoundingClientRect();
     let box = video;
     for (let e = parentOf(video); e && e !== document.body && e !== document.documentElement; e = parentOf(e)) {
+      // Slot dan sejenisnya tidak punya kotak sendiri.
+      if (getComputedStyle(e).display === 'contents') continue;
       const r = e.getBoundingClientRect();
       if (['left', 'top', 'right', 'bottom'].some(side => Math.abs(r[side] - v[side]) > 4)) break;
       box = e;
@@ -620,12 +909,19 @@
       seeking.target = Math.min(end, Math.max(0, seeking.target + (forward ? step : -step)));
       seeking.last = now;
     }
-    showLabel(`${forward ? '▶▶' : '◀◀'}  ${clock(seeking.target)} / ${clock(video.duration)}`, video);
+    if (panelVideo() === video) showPanel();
+    else showLabel(`${forward ? '▶▶' : '◀◀'}  ${clock(seeking.target)} / ${clock(video.duration)}`, video);
+    // Remote baru mengulang tombol yang ditahan setelah sekitar setengah detik, jadi jangan melompat sebelum itu.
+    jumpIn(1000);
+  }
+
+  function jumpIn(delay) {
+    if (!seeking) return;
     clearTimeout(seeking.timer);
     seeking.timer = setTimeout(() => {
-      video.currentTime = seeking.target;
+      seeking.video.currentTime = seeking.target;
       seeking = null;
-    }, 250);
+    }, delay);
   }
 
   const SLIDER = 'input[type=range],[role=slider]';
@@ -678,6 +974,7 @@
       if (key === 'MediaRewind' || key === 'MediaFastForward') skip(video, key !== 'MediaRewind', held);
       else if (key === 'MediaPlay' || (key === 'MediaPlayPause' && video.paused)) video.play().catch(() => {});
       else video.pause();
+      if (panelVideo() === video) showPanel();
       return;
     }
     if (fromKey && window !== top) {
@@ -707,11 +1004,29 @@
     const dir = ARROWS[event.key];
     const ok = event.key === 'Enter';
     if (!dir && !ok) return;
-    const el = current();
+    let el = current();
     // Enter dari papan ketik HP: biarkan situs mengirim pencarian atau membuat baris baru.
     if (ok && remote === false && el && el.matches(TEXT)) return;
     useRemote(true);
 
+    siteUsedAt = Date.now();
+    if (siteMenu && siteOpening) {
+      swallow(event);
+      return;
+    }
+    // Tombol situs yang tadi dipakai sudah hilang, misalnya dialog yang ditutup.
+    if (siteMenu && (!el || el === fullscreenVideo() || !inView(rectOf(el)) || rectOf(el).width < 1)) {
+      const video = fullscreenVideo();
+      if (video) focus(video);
+      else closeSiteMenu();
+      el = current();
+    }
+    const watched = panelVideo();
+    if (watched && !(el && el.matches(TEXT))) {
+      panelKey(watched, dir, event.repeat);
+      swallow(event);
+      return;
+    }
     if (typing && typing === el) {
       if (el.matches(SLIDER)) {
         // OK sekali untuk menggeser dengan tombol arah, OK lagi untuk selesai.
@@ -789,6 +1104,8 @@
 
   function onKeyUp(event) {
     if (!handled.delete(event.key)) return;
+    // Beri waktu untuk tekanan berikutnya, supaya beberapa tekanan cepat menjadi satu lompatan.
+    if (/^(Arrow(Left|Right)|Enter|MediaRewind|MediaFastForward)$/.test(event.key)) jumpIn(500);
     event.preventDefault();
     event.stopImmediatePropagation();
   }
@@ -809,8 +1126,16 @@
 
   function onFullscreen() {
     const video = fullscreenVideo();
-    if (video && remote) focus(video);
+    if (!video) dropPanel();
+    if (video && remote) {
+      focus(video);
+      showPanel();
+    }
     drawRing(true);
+  }
+
+  function onVideoError(event) {
+    if (event.target.tagName === 'VIDEO' && event.target === panelVideo()) showPanel();
   }
 
   function onPlayState() {
@@ -832,6 +1157,7 @@
     if (data && data.type === ENTER_MESSAGE && event.source === parent && window !== top) {
       event.stopImmediatePropagation();
       useRemote(true);
+      if (inline) leaveInline();
       enterPlayer();
       wasQuiet = null;
       drawRing(true);
@@ -924,6 +1250,11 @@
     }).catch(() => {}).finally(() => { checking = false; });
   }
 
+  function reloadPlayer() {
+    try { sessionStorage.setItem(PLAY_KEY, '1'); } catch (_) { /* Situs melarang penyimpanan; diputar manual. */ }
+    location.reload();
+  }
+
   // Setelah dimuat ulang seperti di atas, film diputar lagi tanpa menunggu tombol.
   function playAgain() {
     let waiting = 0;
@@ -955,6 +1286,9 @@
     document.addEventListener('fullscreenchange', onFullscreen);
     addEventListener('message', onMessage, true);
     addEventListener('playing', reportWatching, true);
+    // Posisi baru langsung dicatat, supaya tidak hilang bila server diganti sesudah digeser.
+    addEventListener('seeked', reportWatching, true);
+    addEventListener('error', onVideoError, true);
     addEventListener('playing', onPlayState, true);
     addEventListener('pause', onPlayState, true);
   }

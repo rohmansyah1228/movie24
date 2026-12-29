@@ -29,9 +29,10 @@ class WatchSpot(context: Context) {
 
     fun minutesLeft(): Int = ((prefs.getFloat("duration", 0f) - prefs.getFloat("position", 0f)) / 60).toInt().coerceAtLeast(1)
 
-    /** Nol bila halaman atau videonya berbeda dari yang tercatat. */
+    /** Nol bila halaman atau videonya berbeda dari yang tercatat. Panjang film yang sama bisa berselisih sedikit antar-server. */
     fun at(page: String, duration: Double): Double {
-        if (prefs.getString("page", null) != page || !(abs(prefs.getFloat("duration", 0f) - duration) < 2)) return 0.0
+        val tolerance = maxOf(2.0, duration * 0.005)
+        if (prefs.getString("page", null) != page || !(abs(prefs.getFloat("duration", 0f) - duration) < tolerance)) return 0.0
         return prefs.getFloat("position", 0f).toDouble()
     }
 

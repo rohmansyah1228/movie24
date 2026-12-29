@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.net.Uri
 import android.net.http.SslError
 import android.os.Bundle
 import android.os.SystemClock
@@ -20,6 +21,7 @@ import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
@@ -32,6 +34,9 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+
+/** Diisi hanya oleh aplikasi percobaan (src/uji), untuk melayani halaman ujinya dari dalam APK. */
+internal var testPages: ((Uri) -> WebResourceResponse?)? = null
 
 class BrowserActivity : Activity() {
     companion object {
@@ -190,6 +195,9 @@ class BrowserActivity : Activity() {
                     }
                     return true
                 }
+
+                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest) =
+                    testPages?.invoke(request.url) ?: super.shouldInterceptRequest(view, request)
 
                 // Juga dipanggil saat situs berpindah halaman tanpa memuat ulang.
                 override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {

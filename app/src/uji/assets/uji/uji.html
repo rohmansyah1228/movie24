@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="id"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Uji Movie 24</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#100E17;color:#F6F1E7;font:18px/1.4 sans-serif;padding:20px 40px 40px}
+h1{font-size:28px;margin:0 0 4px} h2{font-size:21px;margin:26px 0 8px} p{margin:0 0 12px;color:#B0A8BD}
+a.kartu,button{display:flex;justify-content:space-between;gap:20px;width:100%;margin:0 0 10px;padding:13px 18px;border:0;border-radius:12px;background:#282336;color:#F6F1E7;font:inherit;text-decoration:none;text-align:left;cursor:pointer}
+.hasil{font-weight:bold;white-space:nowrap;color:#B0A8BD} .baik{color:#7FD99A} .buruk{color:#FF9A8B}
+#info{font-size:17px;color:#F6F1E7} li{margin-bottom:4px}
+iframe{display:block;border:0;width:100%;height:400px;background:#000}
+</style>
+<main id="isi"></main>
+<script>
+const UJI = [
+  ['dasar', 'Kendali video'],
+  ['iklan', 'Lewati iklan dan kotak dialog'],
+  ['larang', 'Situs yang melarang layar penuh'],
+  ['galat', 'Video gagal dimuat'],
+  ['tamat', 'Film tamat, episode berikutnya'],
+];
+const TANYA = [
+  ['p2p', 'P2P: panel muncul dan film bisa digeser'],
+  ['cast', 'CAST: panel muncul dan film bisa digeser'],
+  ['hydrax', 'HYDRAX: panel muncul dan film bisa digeser'],
+  ['lanjut', 'Ganti player: film lanjut dari posisi terakhir'],
+  ['putus', 'Internet dimatikan 1–2 menit: film berputar lagi sendiri'],
+  ['lama', 'Menonton lebih dari 20 menit tanpa berhenti'],
+  ['baca', 'Tulisan panel terbaca dari tempat duduk'],
+];
+let hasil = {};
+try { hasil = JSON.parse(localStorage.getItem('hasil')) || {}; } catch (_) {}
+const simpan = () => { try { localStorage.setItem('hasil', JSON.stringify(hasil)); } catch (_) {} };
+const isi = document.getElementById('isi');
+const buat = (tag, teks, ke = isi, kelas = '') => {
+  const el = document.createElement(tag);
+  el.textContent = teks;
+  if (kelas) el.className = kelas;
+  ke.append(el);
+  return el;
+};
+const kasus = new URLSearchParams(location.search).get('k');
+const uji = UJI.find(u => u[0] === kasus);
+
+if (uji) {
+  const f = document.createElement('iframe');
+  // Kasus "larang" sengaja tidak diberi izin layar penuh.
+  f.allow = kasus === 'larang' ? 'autoplay' : 'autoplay; fullscreen';
+  f.allowFullscreen = kasus !== 'larang';
+  f.src = 'https://pemutar.movie24.test/pemutar.html?k=' + kasus;
+  buat('h1', uji[1]);
+  isi.append(f);
+  const kembali = buat('a', 'Kembali ke daftar uji', isi, 'kartu');
+  kembali.href = 'uji.html';
+  kembali.style.marginTop = '14px';
+  addEventListener('message', e => {
+    if (e.origin !== 'https://pemutar.movie24.test' || !e.data || !e.data.langkahUji) return;
+    hasil[kasus] = e.data.langkahUji;
+    simpan();
+  });
+} else daftar();
+// Halaman yang diambil dari ingatan browser masih memuat hasil lama.
+addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
+
+function daftar() {
+  isi.textContent = '';
+  buat('h1', 'Uji Movie 24');
+  buat('p', 'Pilih dengan remote, lalu ikuti petunjuk di atas video. Tekan Back untuk kembali.');
+  buat('h2', '1. Uji remote (otomatis dinilai)');
+  for (const [id, nama] of UJI) {
+    const a = buat('a', '', isi, 'kartu');
+    a.href = 'uji.html?k=' + id;
+    buat('span', nama, a);
+    const h = hasil[id];
+    const baik = h && h.filter(x => x.ok).length;
+    buat('span', h ? `${baik} dari ${h.length} berhasil` : 'Belum dicoba', a, 'hasil ' + (h ? baik === h.length ? 'baik' : 'buruk' : ''));
+  }
+  buat('h2', '2. Uji film asli (isi sendiri)');
+  buat('p', 'Tekan OK untuk mengganti jawaban: Belum, Berhasil, Gagal.');
+  for (const [id, nama] of TANYA) {
+    const b = buat('button', '');
+    buat('span', nama, b);
+    const s = buat('span', '', b);
+    const tulis = () => {
+      s.textContent = hasil[id] || 'Belum';
+      s.className = 'hasil ' + ({ Berhasil: 'baik', Gagal: 'buruk' }[hasil[id]] || '');
+    };
+    tulis();
+    b.onclick = () => {
+      hasil[id] = { Berhasil: 'Gagal', Gagal: '' }[hasil[id]] ?? 'Berhasil';
+      simpan();
+      tulis();
+      ringkas();
+    };
+  }
+  const kotak = buat('section', '');
+  const hapus = buat('button', 'Hapus semua hasil');
+  hapus.onclick = () => { hasil = {}; simpan(); daftar(); };
+  function ringkas() {
+    kotak.textContent = '';
+    buat('h2', '3. Hasil: foto bagian ini lalu kirim', kotak);
+    const mesin = (navigator.userAgent.match(/Chrome\/([\d.]+)/) || [])[1] || '?';
+    const alat = (navigator.userAgent.match(/Android [^)]*/) || ['?'])[0];
+    buat('p', `${alat} • WebView ${mesin} • layar ${innerWidth}×${innerHeight} • popover ${'popover' in HTMLElement.prototype ? 'ada' : 'tidak ada'}`, kotak).id = 'info';
+    const ul = buat('ul', '', kotak);
+    for (const [id, nama] of UJI) {
+      if (!hasil[id]) { buat('li', `${nama}: belum dicoba`, ul); continue; }
+      const gagal = hasil[id].map((x, i) => ({ ...x, i: i + 1 })).filter(x => !x.ok);
+      buat('li', `${nama}: ${gagal.length ? 'GAGAL di ' + gagal.map(x => `langkah ${x.i} (${x.ket})`).join('; ') : 'semua berhasil'}`, ul, gagal.length ? 'buruk' : 'baik');
+    }
+    for (const [id, nama] of TANYA) if (hasil[id]) buat('li', `${nama}: ${hasil[id]}`, ul, hasil[id] === 'Gagal' ? 'buruk' : 'baik');
+  }
+  ringkas();
+}
+</script>
+</html>

@@ -181,3 +181,25 @@ Video di situs:
 - Setelah ganti server, pemutarnya tetap terpilih. Pemutar kecil tidak lagi berbingkai ganda, dan isi pemutar tidak ditelusuri terus-menerus.
 - Pesan internet putus: alamat bisa dibetulkan tanpa fokusnya direbut, Back membuka halaman sebelumnya, dan percobaan ulang berhenti selama aplikasi di latar belakang. Pergantian jaringan Wi-Fi juga dianggap putus.
 - Halaman yang mesinnya mati sebelum selesai dibuka tetap dibuka lagi, bukan kembali ke layar sambutan.
+
+### 0.11.10
+- Menahan kiri/kanan, atau menekannya beberapa kali dengan cepat, menjadi satu lompatan setengah detik setelah tombol dilepas. Sebelumnya film sudah melompat di tengah penekanan, sehingga dimuat ulang berkali-kali.
+- Posisi film langsung dicatat setelah digeser, dan tetap dilanjutkan di server lain yang panjang filmnya berselisih sedikit (sampai 0,5%).
+
+### 0.12.0 — kontrol Movie 24 di atas video situs
+- Video situs yang layar penuh memakai satu tampilan kontrol yang sama di semua situs: garis waktu, Putar/Jeda, mundur/maju 10 detik, Suara, Subtitle (bila situs memakai trek teks biasa), Kecepatan, dan Menu situs. Yang memutar tetap pemutar situs.
+- OK jeda/putar, Kiri/Kanan menggeser, Bawah memilih tombol, Atas kembali ke garis waktu. Panel hilang setelah 5 detik, kecuali saat dijeda.
+- Menu situs menuju tombol milik situs (kualitas, lewati iklan); Atas kembali ke panel.
+- Dengan sentuhan, dan pada WebView lama yang melayarpenuhkan elemen videonya langsung, kontrol situs tetap dipakai.
+- Rencana 0.13.0: film yang alamatnya dipasang terbuka oleh situs dibuka di pemutar bawaan, dan kembali ke cara ini bila gagal.
+
+### 0.12.1 — perbaikan bug pemutar
+Diuji di Chromium dengan Video.js, Plyr, ArtPlayer, DPlayer, Media Chrome, Clappr, xgplayer, dan Shaka.
+- Menu situs memunculkan tombol situs yang sedang tersembunyi dan menjaganya tetap tampak. Tombol lewati iklan dan dialog di tengah layar dipilih lebih dulu. Setelah 20 detik tidak dipakai, kembali ke film.
+- Sepulang dari iklan di iframe, atau setelah dialog situs ditutup, panel tampil lagi.
+- Bila situs melarang layar penuh, panel dipakai di dalam pemutarnya. Dulu OK tidak bisa menjeda dan Kiri/Kanan tidak menggeser. Atas keluar dari panel.
+- Panel menulis "Memuat…" dan "Video gagal dimuat", bukan "Langsung". OK pada video yang gagal memuat ulang pemutarnya.
+- Video berulang yang dibisukan dari panel tetap bisa dinyalakan suaranya.
+- Setelah film tamat, panel hilang sehingga tidak menutupi pilihan episode berikutnya.
+- Pemutar komponen web (misalnya Media Chrome) dilayarpenuhkan bersama wadahnya, jadi tombol situsnya terjangkau.
+- Aplikasi percobaan "Movie 24 Uji" (`./gradlew assembleUji`, kode di `app/src/uji`) dipasang berdampingan dan berisi halaman uji remote yang menilai sendiri hasilnya.

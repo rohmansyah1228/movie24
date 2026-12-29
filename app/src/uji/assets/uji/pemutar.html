@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="id"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pemutar uji</title>
+<style>
+html,body{margin:0;height:100%;background:#000;font-family:sans-serif;color:#fff}
+#box{position:relative;width:100%;height:100%;overflow:hidden}
+video{width:100%;height:100%;display:block}
+#petunjuk{position:absolute;left:0;right:0;top:0;padding:2.5vh 4vw 3.5vh;background:rgba(16,14,23,.9);font-size:max(4.4vh,17px);line-height:1.35;pointer-events:none;z-index:5}
+#petunjuk small{display:block;color:#FFB52E;font-size:.75em;font-weight:bold}
+/* Seperti pemutar sungguhan: tombolnya hilang sampai tetikus bergerak. */
+#bilah{position:absolute;left:0;right:0;bottom:0;padding:2vh 4vw;background:rgba(120,20,40,.9);opacity:0;transition:opacity .2s}
+#bilah.tampak{opacity:1}
+button{font:inherit;font-size:max(3.4vh,15px);padding:1.4vh 2vw;border:0;border-radius:8px;cursor:pointer}
+.tengah{position:absolute;left:32%;right:32%;top:42%;padding:3vh 2vw;background:#fff;color:#111;border-radius:10px;text-align:center;font-size:max(3.4vh,15px)}
+.tengah button,#bilah button{background:#ddd;color:#111;margin:1vh}
+#lewati{position:absolute;right:3vw;bottom:16vh;background:#fff;color:#111}
+[hidden]{display:none!important}
+</style>
+<div id="box">
+  <video id="v" playsinline></video>
+  <div id="bilah"><button id="kualitas">Kualitas</button><button id="server">Server</button></div>
+  <button id="lewati" class="skip-ad" hidden>Lewati iklan</button>
+  <div id="dialog" class="tengah" hidden>Lanjutkan menonton?<br><button id="ya">Ya</button><button id="tidak">Tidak</button></div>
+  <div id="lagi" class="tengah" hidden><button id="episode">Episode berikutnya</button></div>
+  <div id="petunjuk"><small id="nomor">Memuat video uji…</small><span id="teks"></span></div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const v = $('v');
+const kasus = new URLSearchParams(location.search).get('k');
+let geser = [], asal = 0, geserAt = 0, klik = '', galat = false;
+const panel = () => {
+  const el = document.querySelector('[data-movie24=panel]');
+  return !!el && el.style.display !== 'none' && el.getBoundingClientRect().height > 40;
+};
+const putar = () => !v.paused && v.readyState > 1;
+v.addEventListener('seeking', () => { geser.push(v.currentTime); geserAt = Date.now(); });
+v.addEventListener('error', () => { galat = true; });
+document.addEventListener('click', e => { if (e.target.id) klik = e.target.id; });
+let sembunyi = 0;
+$('box').addEventListener('mousemove', () => {
+  $('bilah').className = 'tampak';
+  clearTimeout(sembunyi);
+  sembunyi = setTimeout(() => { $('bilah').className = ''; }, 3000);
+});
+
+// Ditunggu tenang dulu, supaya lompatan kedua yang tidak diinginkan ikut terhitung.
+const satuLompatan = (paling, selisih) => () => {
+  if (!geser.length || Date.now() - geserAt < 1500) return null;
+  const maju = Math.round(v.currentTime - asal);
+  return { ok: geser.length === 1 && maju >= paling && maju <= selisih, ket: `${geser.length} lompatan, maju ${maju} detik` };
+};
+const bila = (syarat, ket = 'berhasil') => () => syarat() ? { ok: true, ket } : null;
+const MULAI = { teks: 'Tekan OK untuk memutar film.', cek: bila(() => putar() && document.fullscreenElement && panel()), gagal: () => `putar ${putar()}, layar penuh ${!!document.fullscreenElement}, panel ${panel()}` };
+const HENTI = { teks: 'Tekan OK sekali. Film harus berhenti.', cek: bila(() => v.paused) };
+const JALAN = { teks: 'Tekan OK lagi. Film harus berputar.', cek: bila(putar) };
+const MAJU = { teks: 'Tekan Kanan 1 kali. Film maju 10 detik.', cek: satuLompatan(8, 16) };
+const LANGKAH = {
+  dasar: [MULAI, HENTI, JALAN, MAJU,
+    { teks: 'Tekan Kanan 4 kali dengan cepat. Film maju 40 detik dalam satu lompatan.', cek: satuLompatan(28, 60) },
+    { teks: 'Tahan Kanan sekitar 2 detik, lalu lepas. Film melompat sekali.', cek: satuLompatan(30, 1700) },
+    { teks: 'Tekan Bawah, pilih “Suara” dengan Kanan, lalu tekan OK.', cek: bila(() => v.muted) },
+    { teks: 'Tekan OK lagi supaya suara menyala.', cek: bila(() => !v.muted) },
+    { teks: 'Pilih “Kecepatan”, lalu tekan OK.', cek: bila(() => v.playbackRate !== 1) },
+    { teks: 'Pilih “Menu situs”, tekan OK. Di bilah merah, geser ke “Kualitas” lalu tekan OK.', cek: bila(() => klik === 'kualitas') },
+    { teks: 'Tekan Atas sampai panel Movie 24 muncul lagi.', cek: bila(panel) },
+  ],
+  iklan: [MULAI,
+    { teks: 'Tekan Bawah, Kiri, OK untuk membuka Menu situs. Lalu tekan OK pada “Lewati iklan”.', mulai: () => { $('lewati').hidden = false; }, cek: bila(() => klik === 'lewati'), akhir: () => { $('lewati').hidden = true; } },
+    { teks: 'Buka Menu situs lagi (Bawah, Kiri, OK), geser ke “Ya” dengan Kiri/Kanan, lalu tekan OK.', mulai: () => { $('dialog').hidden = false; }, cek: bila(() => klik === 'ya'), akhir: () => { $('dialog').hidden = true; } },
+    MAJU,
+  ],
+  larang: [
+    { teks: 'Situs ini melarang layar penuh. Tekan OK. Film berputar dan panel muncul di dalam kotak ini.', cek: bila(() => putar() && panel()), gagal: MULAI.gagal },
+    HENTI, JALAN, MAJU,
+    { teks: 'Tekan Atas. Panel harus hilang.', cek: bila(() => !panel() && !v.paused) },
+  ],
+  galat: [MULAI,
+    { teks: 'Video sengaja dirusak. Di bawah harus tertulis “Video gagal dimuat”. Tekan OK untuk mencoba lagi.', mulai: () => { v.src = URL.createObjectURL(new Blob(['rusak'], { type: 'video/webm' })); }, cek: bila(() => !galat && dimuatUlang && putar()), gagal: () => `galat ${galat}, panel ${panel()}, dimuat ulang ${dimuatUlang}` },
+  ],
+  tamat: [MULAI,
+    { teks: 'Film hampir tamat. Tunggu saja sampai panel hilang sendiri.', mulai: () => { v.currentTime = v.duration - 4; }, cek: bila(() => v.ended && !panel()) },
+    { teks: 'Tekan Bawah, Kiri, OK, lalu tekan OK pada “Episode berikutnya”.', mulai: () => { $('lagi').hidden = false; }, cek: bila(() => klik === 'episode'), akhir: () => { $('lagi').hidden = true; } },
+  ],
+}[kasus] || [];
+
+const BATAS = 60;
+let nomor = 0, hasil = [], mulaiAt = 0, selesai = false, dimuatUlang = false;
+const KUNCI = 'uji-' + kasus;
+try {
+  // Kasus "galat" memuat ulang pemutar, jadi langkahnya dilanjutkan dari sebelum itu.
+  const lama = JSON.parse(sessionStorage.getItem(KUNCI));
+  if (lama) { nomor = lama.nomor; hasil = lama.hasil; dimuatUlang = true; }
+  sessionStorage.removeItem(KUNCI);
+} catch (_) {}
+
+function mulai(lanjutan) {
+  const l = LANGKAH[nomor];
+  if (!l) { tamatkan(); return; }
+  geser = []; klik = ''; asal = v.currentTime; mulaiAt = Date.now();
+  if (l.mulai && !lanjutan) l.mulai();
+  if (kasus === 'galat' && nomor === 1 && !lanjutan) {
+    try { sessionStorage.setItem(KUNCI, JSON.stringify({ nomor, hasil })); } catch (_) {}
+  }
+  $('teks').textContent = l.teks;
+}
+
+function catat(nilai) {
+  const l = LANGKAH[nomor];
+  if (l.akhir) l.akhir();
+  hasil.push(nilai);
+  nomor++;
+  $('nomor').textContent = nilai.ok ? '✓ Berhasil' : '✗ Gagal: ' + nilai.ket;
+  $('teks').textContent = '';
+  mulaiAt = 0;
+  setTimeout(mulai, nilai.ok ? 900 : 2500);
+}
+
+function tamatkan() {
+  selesai = true;
+  const baik = hasil.filter(h => h.ok).length;
+  $('nomor').textContent = `Selesai: ${baik} dari ${hasil.length} berhasil`;
+  $('teks').textContent = 'Tekan Back sampai kembali ke daftar uji.';
+  parent.postMessage({ langkahUji: hasil }, 'https://uji.movie24.test');
+}
+
+setInterval(() => {
+  if (selesai || !mulaiAt) return;
+  const l = LANGKAH[nomor];
+  const nilai = l.cek();
+  if (nilai) { catat(nilai); return; }
+  const sisa = BATAS - Math.floor((Date.now() - mulaiAt) / 1000);
+  // Langkah pertama tidak dibatasi waktu: pengguna mungkin masih membaca.
+  if (sisa <= 0 && nomor > 0) { catat({ ok: false, ket: l.gagal ? l.gagal() : 'tidak terjadi dalam 1 menit' }); return; }
+  $('nomor').textContent = `Langkah ${nomor + 1} dari ${LANGKAH.length}` + (nomor > 0 ? ` • ${sisa} detik` : '');
+}, 200);
+
+// Lewat blob, supaya menggeser film tidak bergantung pada dukungan Range dari server.
+fetch('film.webm').then(r => r.blob()).then(b => {
+  v.src = URL.createObjectURL(new Blob([b], { type: 'video/webm' }));
+  v.addEventListener('loadedmetadata', () => mulai(dimuatUlang), { once: true });
+}).catch(e => { $('nomor').textContent = 'Video uji tidak bisa dibuka: ' + e.message; });
+</script>
+</html>
