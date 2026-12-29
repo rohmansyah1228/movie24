@@ -1,5 +1,5 @@
-versionCode=21
-versionName=0.11.5
-file=Movie24-0.11.5.apk
-sha256=7d0103d8080dd1af6db80d03e00ffa2c2371f33b731ac5556eaffa99e9e7466c
-notes=Poster situs lebih banyak yang tampil, dan halaman dibuka lagi bila berhenti sendiri saat menonton.
+versionCode=22
+versionName=0.11.6
+file=Movie24-0.11.6.apk
+sha256=2102aaf39f5c06f77f44c95edd3379e3afb8485fbfa6e4ff07a2a96238e5a3bd
+notes=Lebih hemat memori, dan film di situs dilanjutkan dari posisi terakhir bila terputus.
