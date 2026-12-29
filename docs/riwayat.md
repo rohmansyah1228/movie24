@@ -134,3 +134,9 @@ Pemeriksaan bug atas Tahap 8. Setiap bug punya tes di `BugHuntTest.kt`.
 
 ### 0.11.3
 - Penanda remote kembali berupa bingkai kuning, digambar di lapisan tersendiri di atas halaman (popover bila tersedia). Sebelumnya poster yang diposisikan khusus menutupi garis penanda, jadi pilihan tidak terlihat di TV. Dengan sentuhan dan pada video layar penuh tetap tanpa bingkai.
+
+### 0.11.4 — perbaikan bug
+- Remote tetap bekerja setelah situs menulis ulang halaman atau iframe pemutarnya dengan `document.write`.
+- Tautan jendela baru ke subdomain, alamat tanpa `www`, atau `http` di situs yang sama dibuka di halaman ini; situs lain tetap ditolak.
+- Bingkai kuning: tampak di pemutar layar penuh dan dialog pada WebView tanpa popover, tepat letaknya di situs ber-CSS zoom, dan muncul di banner tautan yang berisi video.
+- Wadah besar yang dipilih tidak lagi ditelusuri ulang setiap 200 ms.

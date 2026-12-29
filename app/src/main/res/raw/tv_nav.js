@@ -19,6 +19,8 @@
   let plainSheet = null; // Mematikan bingkai fokus bawaan situs.
   let ring = null;
   let ringTimer = 0;
+  let ringScale = 1; // Situs yang memakai CSS zoom ikut mengecilkan lapisan bingkai.
+  let judged = {}; // Penilaian terakhir apakah elemen besar yang dipilih adalah pemutar.
   let remote = null; // true: tombol terakhir dari remote, false: sentuhan, null: belum dipakai.
   let typing = null; // Kolom teks yang sedang diketik (OK sudah ditekan).
 
@@ -77,42 +79,72 @@
     return el;
   }
 
-  // Elemen yang perlu dibingkai, atau null. Pemutar yang memenuhi layar tidak diberi bingkai.
-  function framed() {
+  // Pemutar yang memenuhi layar tidak diberi bingkai. Isinya hanya ditelusuri saat pilihan berganti.
+  function isPlayer(el, again) {
+    if (again || judged.el !== el) {
+      judged = { el, player: el.tagName === 'IFRAME' || (el.tagName !== 'A' && !!playerVideo(el)) };
+    }
+    return judged.player;
+  }
+
+  // Elemen yang perlu dibingkai beserta letaknya, atau null.
+  function framed(again) {
     const el = remote && document.hasFocus() && current();
     if (!el) return null;
     const r = rectOf(el);
     if (!inView(r) || r.width < 1 || r.height < 1) return null;
     const large = r.width > innerWidth * 0.7 && r.height > innerHeight * 0.7;
-    return large && (el.tagName === 'IFRAME' || playerVideo(el)) ? null : { el, r };
+    return large && isPlayer(el, again) ? null : { el, r };
+  }
+
+  // Tanpa popover, bingkai hanya tampak bila berada di dalam layar penuh atau dialog yang sedang terbuka.
+  function ringHome(el) {
+    if (!ring.showPopover) {
+      const full = deepFullscreen();
+      if (full && full.tagName !== 'VIDEO' && full.tagName !== 'IFRAME') return full;
+      for (let e = el; e; e = parentOf(e)) if (e.tagName === 'DIALOG' && e.open) return e;
+    }
+    return document.documentElement;
   }
 
   function drawRing(raise) {
-    const target = framed();
+    const target = framed(raise);
     if (!target) {
       if (ring) ring.style.setProperty('display', 'none', 'important');
       return;
     }
     if (!ring) ring = makeRing();
-    if (!ring.isConnected) document.documentElement.appendChild(ring);
     const { el, r } = target;
+    const home = ringHome(el);
+    if (ring.parentNode !== home) home.appendChild(ring);
     const left = Math.max(r.left - 4, 2);
     const top = Math.max(r.top - 4, 2);
+    const width = Math.min(r.right + 4, innerWidth - 2) - left;
+    const height = Math.min(r.bottom + 4, innerHeight - 2) - top;
     const own = getComputedStyle(el).borderTopLeftRadius;
-    const place = {
-      display: 'block', left: left + 'px', top: top + 'px',
-      width: Math.min(r.right + 4, innerWidth - 2) - left + 'px', height: Math.min(r.bottom + 4, innerHeight - 2) - top + 'px',
-      'border-radius': own.includes('%') ? own : Math.max(parseFloat(own) || 0, 6) + 4 + 'px'
+    const put = () => {
+      const place = {
+        display: 'block', left: left * ringScale + 'px', top: top * ringScale + 'px',
+        width: width * ringScale + 'px', height: height * ringScale + 'px',
+        'border-radius': own.includes('%') ? own : Math.max(parseFloat(own) || 0, 6) + 4 + 'px'
+      };
+      for (const name in place) {
+        if (ring.style.getPropertyValue(name) !== place[name]) ring.style.setProperty(name, place[name], 'important');
+      }
     };
-    for (const name in place) {
-      if (ring.style.getPropertyValue(name) !== place[name]) ring.style.setProperty(name, place[name], 'important');
+    put();
+    if (ring.showPopover) {
+      try {
+        const open = ring.matches(':popover-open');
+        if (open && raise) ring.hidePopover();
+        if (!open || raise) ring.showPopover();
+      } catch (_) { /* Tetap tampil lewat z-index. */ }
     }
-    if (!ring.showPopover) return;
-    try {
-      const open = ring.matches(':popover-open');
-      if (open && raise) ring.hidePopover();
-      if (!open || raise) ring.showPopover();
-    } catch (_) { /* Tetap tampil lewat z-index. */ }
+    const drawn = ring.getBoundingClientRect().width;
+    if (drawn > 0 && Math.abs(drawn - width) > 1) {
+      ringScale *= width / drawn;
+      put();
+    }
   }
 
   function useRemote(on) {
@@ -525,12 +557,18 @@
     swallow(event);
   }
 
+  // film.com, www.film.com, dan tv.film.com dianggap satu situs.
+  function sameSite(a, b) {
+    const [x, y] = [a, b].map(host => '.' + host.replace(/^www\./, ''));
+    return x.endsWith(y) || y.endsWith(x);
+  }
+
   // Jendela baru diblokir, jadi tautan ke situs yang sama dibuka di halaman ini. Target yang menunjuk
   // bingkai di halaman (pilihan server pemutar) dibiarkan.
   function stayHere(event) {
     if (!event.isTrusted && !remote) return;
     const link = event.composedPath().find(e => e instanceof HTMLAnchorElement && e.href);
-    if (!link || link.origin !== location.origin) return;
+    if (!link || !/^https?:$/.test(link.protocol) || !sameSite(link.hostname, location.hostname)) return;
     const base = document.querySelector('base[target]');
     const target = link.target || (base ? base.target : '');
     if (!target || /^_(self|top|parent)$/i.test(target)) return;
@@ -538,31 +576,38 @@
     link.target = '_self';
   }
 
-  addEventListener('click', stayHere, true);
-  addEventListener('keydown', onKey, true);
-  addEventListener('keyup', event => {
+  function onKeyUp(event) {
     if (!handled.delete(event.key)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-  }, true);
-  addEventListener('focusin', event => {
+  }
+
+  function onFocusIn(event) {
     note(event.composedPath()[0]);
     drawRing(true);
-  });
-  addEventListener('pointerdown', event => { if (event.isTrusted) useRemote(false); }, true);
-  addEventListener('focusout', () => {
+  }
+
+  function onFocusOut() {
     typing = null;
     setTimeout(drawRing, 0, false);
-  });
-  document.addEventListener('fullscreenchange', () => {
+  }
+
+  function onPointer(event) {
+    if (event.isTrusted) useRemote(false);
+  }
+
+  function onFullscreen() {
     const video = fullscreenVideo();
     if (video && remote) focus(video);
     drawRing(true);
-  });
-  addEventListener('resize', () => drawRing(false));
-  addEventListener('scroll', () => drawRing(false), { capture: true, passive: true });
+  }
+
+  function onMoved() {
+    drawRing(false);
+  }
+
   // Fokus keluar dari iframe: lanjutkan dari posisi iframe di halaman induk.
-  addEventListener('message', event => {
+  function onMessage(event) {
     const data = event.data;
     if (!data || data.type !== MESSAGE || !['up', 'down', 'left', 'right'].includes(data.dir)) return;
     const frame = current();
@@ -571,5 +616,23 @@
     useRemote(true);
     window.focus();
     move(data.dir, frame);
-  }, true);
+  }
+
+  // Memasang ulang pendengar yang sama tidak menggandakannya.
+  function listen() {
+    addEventListener('click', stayHere, true);
+    addEventListener('keydown', onKey, true);
+    addEventListener('keyup', onKeyUp, true);
+    addEventListener('focusin', onFocusIn);
+    addEventListener('focusout', onFocusOut);
+    addEventListener('pointerdown', onPointer, true);
+    addEventListener('resize', onMoved);
+    addEventListener('scroll', onMoved, { capture: true, passive: true });
+    document.addEventListener('fullscreenchange', onFullscreen);
+    addEventListener('message', onMessage, true);
+  }
+
+  listen();
+  // document.open() menghapus semua pendengar; pemutar di iframe sering ditulis dengan cara ini.
+  new MutationObserver(listen).observe(document, { childList: true });
 })();

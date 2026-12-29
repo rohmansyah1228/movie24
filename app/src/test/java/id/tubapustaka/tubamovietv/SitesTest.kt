@@ -50,6 +50,9 @@ class SitesTest {
     private fun Activity.webs() = all().filterIsInstance<WebView>()
     private fun Activity.shows(text: String) = all().filterIsInstance<TextView>().any { it.isShown && it.text.toString() == text }
 
+    /** Selisih daftar film dihitung di thread latar sungguhan, jadi memajukan jam tiruan saja tidak cukup. */
+    private fun waitFor(done: () -> Boolean) = repeat(200) { if (!done()) { Thread.sleep(20); idle(20) } }
+
     /** Menjawab pembacaan halaman seperti WebView sungguhan sampai pembacaannya selesai. */
     private fun Activity.answer(json: String) {
         idle(1_100)
@@ -71,6 +74,7 @@ class SitesTest {
         assertTrue(home.shows("Situs Uji"))
         assertEquals("WebView dibuang setelah selesai", 0, home.webs().size)
         assertEquals(listOf("Drama Satu", "Drama Dua", "Drama Tiga", "Drama Empat"), SiteFilmStore(context).films(site.url).map { it.title })
+        waitFor { home.all().any { it.contentDescription == "Drama Satu, a.invalid" && it.isFocused } }
         val first = home.all().first { it.contentDescription == "Drama Satu, a.invalid" }
         assertTrue("fokus pindah ke film situs selama remote belum dipakai", first.isFocused)
         first.performClick()
