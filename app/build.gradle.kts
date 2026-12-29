@@ -11,8 +11,8 @@ android {
         applicationId = "id.tubapustaka.tubamovietv"
         minSdk = 29
         targetSdk = 35
-        versionCode = 22
-        versionName = "0.11.6"
+        versionCode = 23
+        versionName = "0.11.7"
     }
 
     buildTypes {
@@ -26,7 +26,14 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    testOptions { unitTests.isIncludeAndroidResources = true }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            // Robolectric mengganti pustaka TLS untuk seluruh proses, yang merusak server HTTPS di PlaybackTest.
+            it.setForkEvery(1)
+            it.maxParallelForks = 3
+        }
+    }
 }
 
 kotlin {

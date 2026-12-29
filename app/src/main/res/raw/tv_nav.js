@@ -11,6 +11,8 @@
     ':not([type=reset]):not([type=checkbox]):not([type=radio]):not([type=image]):not([type=range])';
   const ARROWS = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
   const MESSAGE = 'tuba-nav-exit';
+  const MEDIA_MESSAGE = 'tuba-nav-media';
+  const MEDIA = ['MediaPlayPause', 'MediaPlay', 'MediaPause', 'MediaStop', 'MediaRewind', 'MediaFastForward'];
   const siteInputMode = new WeakMap();
   const handled = new Set();
   const visited = new WeakSet();
@@ -414,7 +416,12 @@
     const from = start && (deepFullscreen() || shown(start) === true) ? start : null;
     const next = pick(dir, from);
     if (next) { focus(next); return; }
-    if (deepFullscreen()) return;
+    if (deepFullscreen()) {
+      // Dari tombol pemutar kembali ke videonya, supaya OK dan kiri/kanan mengatur film lagi.
+      const video = dir === 'up' || dir === 'down' ? fullscreenVideo() : null;
+      if (video && video !== start) focus(video);
+      return;
+    }
     if (dir === 'up' || dir === 'down') {
       const area = scroller(dir, from);
       if (area) {
@@ -430,10 +437,40 @@
   }
 
   function playFullscreen(video) {
-    const result = video.requestFullscreen && video.requestFullscreen();
-    if (result) result.catch(() => {});
+    const box = playerBox(video);
+    const result = box.requestFullscreen && box.requestFullscreen();
+    if (result) result.then(() => { if (box !== video) setTimeout(fillScreen, 300, video, box); }, () => {});
     const playing = video.play();
     if (playing) playing.catch(() => {});
+  }
+
+  // Wadah seukuran videonya, supaya subtitle dan tombol buatan situs ikut tampil di layar penuh.
+  function playerBox(video) {
+    const v = video.getBoundingClientRect();
+    let box = video;
+    for (let e = parentOf(video); e && e !== document.body && e !== document.documentElement; e = parentOf(e)) {
+      const r = e.getBoundingClientRect();
+      if (['left', 'top', 'right', 'bottom'].some(side => Math.abs(r[side] - v[side]) > 4)) break;
+      box = e;
+    }
+    return box;
+  }
+
+  // Sebagian situs mengukur videonya dalam piksel, jadi tidak ikut membesar bersama wadahnya.
+  function fillScreen(video, box) {
+    if (deepFullscreen() !== box) return;
+    const r = video.getBoundingClientRect();
+    if (r.width > innerWidth * 0.98 || r.height > innerHeight * 0.98) return;
+    const look = { position: 'fixed', inset: '0', width: '100vw', height: '100vh', 'max-width': 'none', 'max-height': 'none', 'object-fit': 'contain', transform: 'none', margin: '0' };
+    const before = video.getAttribute('style');
+    for (const name in look) video.style.setProperty(name, look[name], 'important');
+    const restore = () => {
+      if (deepFullscreen() === box) return;
+      document.removeEventListener('fullscreenchange', restore);
+      if (before === null) video.removeAttribute('style');
+      else video.setAttribute('style', before);
+    };
+    document.addEventListener('fullscreenchange', restore);
   }
 
   // Video milik pemutar bila fokus ada di videonya atau di wadahnya.
@@ -486,11 +523,40 @@
   function fullscreenVideo() {
     const root = deepFullscreen();
     if (!root || root.tagName === 'VIDEO') return root;
-    for (const r of rootsIn(root)) {
-      const video = r.querySelector('video');
-      if (video) return video;
+    return mainVideo(root);
+  }
+
+  // Video terbesar yang tampak; pemutar sering menaruh video iklan atau pratinjau tersembunyi di depannya.
+  function mainVideo(root) {
+    const size = video => {
+      const r = video.getBoundingClientRect();
+      return usable(video) ? r.width * r.height : 0;
+    };
+    const videos = rootsIn(root).flatMap(r => [...r.querySelectorAll('video')]).filter(v => !decorative(v));
+    return videos.sort((a, b) => size(b) - size(a))[0] || null;
+  }
+
+  function skip(video, seconds) {
+    if (!Number.isFinite(video.duration)) return;
+    video.currentTime = Math.min(video.duration, Math.max(0, video.currentTime + seconds));
+  }
+
+  // Tombol putar, jeda, dan maju/mundur di remote. Video bisa berada di iframe lain daripada fokusnya.
+  function onMedia(key, fromKey) {
+    const video = fullscreenVideo() || mainVideo(document);
+    if (video) {
+      if (key === 'MediaRewind' || key === 'MediaFastForward') skip(video, key === 'MediaRewind' ? -10 : 10);
+      else if (key === 'MediaPlay' || (key === 'MediaPlayPause' && video.paused)) video.play().catch(() => {});
+      else video.pause();
+      return;
     }
-    return null;
+    if (fromKey && window !== top) {
+      top.postMessage({ type: MEDIA_MESSAGE, key }, '*');
+      return;
+    }
+    const area = frame => { const r = frame.getBoundingClientRect(); return r.width * r.height; };
+    const frame = rootsIn(document).flatMap(r => [...r.querySelectorAll('iframe')]).sort((a, b) => area(b) - area(a))[0];
+    if (frame) frame.contentWindow.postMessage({ type: MEDIA_MESSAGE, key }, '*');
   }
 
   // Tombol yang sudah ditangani di sini disembunyikan dari situs, termasuk saat dilepas. Situs dengan
@@ -502,6 +568,12 @@
   }
 
   function onKey(event) {
+    if (MEDIA.includes(event.key)) {
+      useRemote(true);
+      if (!event.repeat || /Rewind|Forward/.test(event.key)) onMedia(event.key, true);
+      swallow(event);
+      return;
+    }
     const dir = ARROWS[event.key];
     const ok = event.key === 'Enter';
     if (!dir && !ok) return;
@@ -529,9 +601,7 @@
     if (video && (!el || el === video || holds(el, video))) {
       if (ok) video.paused ? video.play() : video.pause();
       else if (dir === 'left' || dir === 'right') {
-        if (Number.isFinite(video.duration)) {
-          video.currentTime = Math.min(video.duration, Math.max(0, video.currentTime + (dir === 'left' ? -10 : 10)));
-        }
+        skip(video, dir === 'left' ? -10 : 10);
       } else if (deepFullscreen() !== video) move(dir, video);
     } else if (dir) {
       move(dir, el);
@@ -609,6 +679,11 @@
   // Fokus keluar dari iframe: lanjutkan dari posisi iframe di halaman induk.
   function onMessage(event) {
     const data = event.data;
+    if (data && data.type === MEDIA_MESSAGE && MEDIA.includes(data.key)) {
+      event.stopImmediatePropagation();
+      onMedia(data.key, false);
+      return;
+    }
     if (!data || data.type !== MESSAGE || !['up', 'down', 'left', 'right'].includes(data.dir)) return;
     const frame = current();
     if (!frame || frame.tagName !== 'IFRAME' || frame.contentWindow !== event.source) return;

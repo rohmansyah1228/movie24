@@ -160,6 +160,21 @@ class RegressionTest {
         javaClass.getDeclaredMethod(name, *Array(values.size) { Double::class.javaPrimitiveType!! })
             .apply { isAccessible = true }.invoke(this, *values.toTypedArray())
 
+    @Test fun `halaman film boleh langsung memutar dan halaman depan setelah OK ditekan`() {
+        fun open(url: String) = Robolectric.buildActivity(BrowserActivity::class.java, Intent().putExtra(BrowserActivity.EXTRA_URL, url)).setup().get()
+        fun Activity.locked() = all().filterIsInstance<WebView>().single().settings.mediaPlaybackRequiresUserGesture
+        assertFalse(open("https://a.invalid/film/1").locked())
+        val front = open("https://a.invalid/")
+        idle()
+        assertTrue(front.locked())
+        front.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN))
+        assertTrue("tombol arah bukan persetujuan", front.locked())
+        // WebView tiruan tidak bisa menerima fokus, jadi OK ditekan lewat tampilan layar penuhnya.
+        front.all().filterIsInstance<WebView>().single().webChromeClient!!.onShowCustomView(View(front)) {}
+        front.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER))
+        assertFalse(front.locked())
+    }
+
     @Test fun `beranda melepas semua gambar selama browser dibuka`() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val home = controller.get()

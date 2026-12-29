@@ -151,3 +151,18 @@ Pemeriksaan bug atas Tahap 8. Setiap bug punya tes di `BugHuntTest.kt`.
 - Beranda melepas semua gambarnya selama browser dibuka dan memuatnya lagi saat kembali.
 - Posisi film di halaman web dicatat setiap 20 detik di perangkat, lalu dilanjutkan bila halaman yang sama dibuka lagi, juga setelah aplikasinya mati. Hanya film terakhir yang diingat; iklan dan siaran langsung tidak dicatat.
 - Halaman yang mesinnya mati dibuka lagi tanpa gambar supaya memorinya cukup untuk video. Gambar kembali normal di halaman berikutnya.
+
+### 0.11.7 — perbaikan pemutaran video
+Pemutar bawaan (Film gratis dan katalog):
+- Internet yang putus sebentar disambung lagi sendiri (5 kali dalam sekitar 30 detik) sebelum tombol "Coba lagi" muncul.
+- Posisi film dicatat setiap 15 detik, bukan hanya saat pemutar ditutup.
+- Film yang dijeda tetap dijeda, dan pilihan subtitle, bahasa, serta kecepatan bertahan sepulang dari Home.
+- Simpanan video dibatasi seperempat jatah memori aplikasi (bawaan ExoPlayer sampai 144 MB).
+- Alamat HLS/DASH tanpa akhiran `.m3u8`/`.mpd` dikenali. Siaran langsung yang tertinggal kembali ke posisi terkini.
+- Fokus tidak lari ke tombol di balik layar galat. Film dijeda saat headset dicabut.
+
+Video di situs:
+- Aturan putar otomatis disamakan dengan Chrome: film yang terlambat dimuat, iframe pemutar baru, dan episode berikutnya langsung diputar. Halaman depan tetap menunggu OK pertama.
+- Layar penuh memakai wadah pemutar situs, jadi subtitle dan tombolnya ikut tampil. Bawah menuju tombol pemutar, Atas kembali ke video.
+- Tombol putar, jeda, maju, dan mundur di remote mengatur video, juga yang berada di iframe.
+- OK di layar penuh tidak lagi memutar video iklan tersembunyi.

@@ -13,9 +13,13 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.PlayerView
@@ -24,6 +28,13 @@ import androidx.media3.ui.PlayerView
 class PlayerActivity : Activity() {
     companion object {
         const val EXTRA_MOVIE = "movie"
+        private const val SAVE_EVERY_MS = 15_000L
+
+        /** Jeda sebelum mencoba menyambung lagi sendiri; setelah semuanya gagal barulah pengguna diminta. */
+        private val RECONNECT_MS = longArrayOf(0, 2_000, 5_000, 10_000, 15_000)
+
+        /** Bawaan ExoPlayer sampai 144 MB, sedangkan jatah satu aplikasi di TV sering hanya 128-256 MB. */
+        fun bufferBytes(maxMemory: Long) = (maxMemory / 4).coerceAtMost(128L * 1024 * 1024).toInt()
     }
 
     private var player: ExoPlayer? = null
@@ -33,6 +44,19 @@ class PlayerActivity : Activity() {
     private lateinit var movie: Movie
     private val history by lazy { HistoryStore(this) }
     private var resumeAt = 0L
+    private var paused = false
+    private var tracks: TrackSelectionParameters? = null
+    private var speed = PlaybackParameters.DEFAULT
+    private var streamType: String? = null
+    private var hasPlayed = false
+    private var reconnects = 0
+    private val reconnect = Runnable { player?.prepare() }
+    private val savePosition = object : Runnable {
+        override fun run() {
+            recordPosition()
+            playerView.postDelayed(this, SAVE_EVERY_MS)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -90,6 +114,8 @@ class PlayerActivity : Activity() {
     override fun onStart() {
         super.onStart()
         val p = ExoPlayer.Builder(this)
+            .setLoadControl(DefaultLoadControl.Builder().setTargetBufferBytes(bufferBytes(Runtime.getRuntime().maxMemory())).build())
+            .setHandleAudioBecomingNoisy(true)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -105,26 +131,87 @@ class PlayerActivity : Activity() {
                 playerView.keepScreenOn = isPlaying
             }
 
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state != Player.STATE_READY) return
+                hasPlayed = true
+                reconnects = 0
+                playerView.setCustomErrorMessage(null)
+            }
+
             override fun onPlayerError(error: PlaybackException) {
-                errorView.visibility = View.VISIBLE
-                retryButton.requestFocus()
+                if (!recover(p, error)) showError(true)
             }
         })
-        p.setMediaItem(MediaItem.fromUri(movie.streamUrl), resumeAt)
+        tracks?.let { p.trackSelectionParameters = it }
+        p.playbackParameters = speed
+        p.setMediaItem(mediaItem(), resumeAt)
         p.prepare()
-        p.playWhenReady = true
-        errorView.visibility = View.GONE
+        p.playWhenReady = !paused
+        reconnects = 0
+        showError(false)
         playerView.requestFocus()
+        playerView.postDelayed(savePosition, SAVE_EVERY_MS)
+    }
+
+    private fun mediaItem() = MediaItem.Builder().setUri(movie.streamUrl).setMimeType(streamType).build()
+
+    /** Menangani galat yang tidak perlu campur tangan pengguna. */
+    private fun recover(p: ExoPlayer, error: PlaybackException): Boolean {
+        when (error.errorCode) {
+            // Siaran langsung dijeda lebih lama daripada rekaman yang disimpan pemancarnya.
+            PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW -> {
+                p.seekToDefaultPosition()
+                p.prepare()
+            }
+            // Jenis video dikenali dari akhiran alamatnya. Bila tidak ada, dicoba satu per satu.
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED -> {
+                if (hasPlayed) return false
+                streamType = when (streamType) {
+                    null -> MimeTypes.APPLICATION_M3U8
+                    MimeTypes.APPLICATION_M3U8 -> MimeTypes.APPLICATION_MPD
+                    else -> null
+                }
+                p.setMediaItem(mediaItem(), resumeAt)
+                if (streamType == null) return false
+                p.prepare()
+            }
+            // Internet yang putus sebentar tidak boleh menghentikan film yang sudah berjalan.
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED -> {
+                if (!hasPlayed || reconnects >= RECONNECT_MS.size) return false
+                playerView.setCustomErrorMessage("Internet terputus, menyambung lagi…")
+                playerView.postDelayed(reconnect, RECONNECT_MS[reconnects++])
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    /** Pemutar disembunyikan selama galat agar fokus remote tidak lari ke tombol di baliknya. */
+    private fun showError(shown: Boolean) {
+        errorView.visibility = if (shown) View.VISIBLE else View.GONE
+        playerView.setCustomErrorMessage(null)
+        playerView.visibility = if (shown) View.INVISIBLE else View.VISIBLE
+        if (shown) retryButton.requestFocus()
     }
 
     private fun retry() {
-        errorView.visibility = View.GONE
+        showError(false)
         playerView.requestFocus()
+        reconnects = 0
         player?.let { p ->
             // Siaran langsung yang tertinggal terlalu jauh hanya bisa dilanjutkan dari posisi terkini.
             if (p.isCurrentMediaItemLive) p.seekToDefaultPosition()
             p.prepare()
         }
+    }
+
+    private fun recordPosition() {
+        val p = player ?: return
+        if (!p.isCurrentMediaItemLive) history.record(movie, p.currentPosition, p.duration)
     }
 
     // Tombol remote selalu sampai ke kontrol pemutar, di mana pun fokus berada.
@@ -138,12 +225,13 @@ class PlayerActivity : Activity() {
     override fun onStop() {
         super.onStop()
         player?.let { p ->
-            if (p.isCurrentMediaItemLive) {
-                resumeAt = C.TIME_UNSET
-            } else {
-                resumeAt = p.currentPosition
-                history.record(movie, p.currentPosition, p.duration)
-            }
+            playerView.removeCallbacks(savePosition)
+            playerView.removeCallbacks(reconnect)
+            recordPosition()
+            resumeAt = if (p.isCurrentMediaItemLive) C.TIME_UNSET else p.currentPosition
+            paused = !p.playWhenReady
+            tracks = p.trackSelectionParameters
+            speed = p.playbackParameters
             playerView.player = null
             p.release()
         }

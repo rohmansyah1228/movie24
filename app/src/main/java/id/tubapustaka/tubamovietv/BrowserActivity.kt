@@ -139,7 +139,6 @@ class BrowserActivity : Activity() {
             defaultFocusHighlightEnabled = false
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            settings.mediaPlaybackRequiresUserGesture = true
             settings.javaScriptCanOpenWindowsAutomatically = false
             // Harus true agar onCreateWindow dipanggil dan bisa menolak jendela baru.
             settings.setSupportMultipleWindows(true)
@@ -239,7 +238,7 @@ class BrowserActivity : Activity() {
             }
             // Hanya situs yang tampak selama halaman ditelusuri.
             setOnFocusChangeListener { _, focused -> if (focused) hideBar() }
-            setOnTouchListener { _, _ -> hideBar(); false }
+            setOnTouchListener { _, _ -> hideBar(); allowPlayback(); false }
             viewTreeObserver.addOnTouchModeChangeListener { showMenuButton() }
             addJavascriptInterface(PageBridge(), "TubaTV")
         }
@@ -278,6 +277,8 @@ class BrowserActivity : Activity() {
         welcome.visibility = View.GONE
         web.visibility = View.VISIBLE
         pageUrl = value
+        // Halaman film boleh langsung memutar, seperti di Chrome. Halaman depan tidak, supaya cuplikannya tidak berisik.
+        web.settings.mediaPlaybackRequiresUserGesture = isFrontPage(value)
         web.loadUrl(value)
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(address.windowToken, 0)
         web.requestFocus()
@@ -434,6 +435,14 @@ class BrowserActivity : Activity() {
         recreate()
     }
 
+    /**
+     * Tanpa ini WebView hanya mau memutar dalam beberapa detik setelah OK ditekan, dan tidak pernah di iframe yang baru
+     * dimuat, sehingga situs yang lambat atau berganti episode berhenti di layar hitam.
+     */
+    private fun allowPlayback() {
+        web.settings.mediaPlaybackRequiresUserGesture = false
+    }
+
     private val letSleep = Runnable { web.keepScreenOn = false }
 
     private fun closeFullscreen() {
@@ -449,6 +458,7 @@ class BrowserActivity : Activity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         // Halaman web mengenal Enter, bukan tombol OK remote.
         if (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER && (fullscreenView != null || web.hasFocus())) {
+            allowPlayback()
             return super.dispatchKeyEvent(
                 KeyEvent(
                     event.downTime, event.eventTime, event.action, KeyEvent.KEYCODE_ENTER,
