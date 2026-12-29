@@ -37,6 +37,9 @@ class BrowserActivity : Activity() {
     companion object {
         private const val MAX_HTML_BYTES = 6 * 1024 * 1024
         const val EXTRA_URL = "initial_url"
+        private const val RETRY_GAP_MS = 60_000L
+        private const val AWAKE_MS = 60_000L
+        private var diedAt = -RETRY_GAP_MS
     }
 
     private lateinit var address: EditText
@@ -63,6 +66,7 @@ class BrowserActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Posters.forget()
 
         page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -177,8 +181,8 @@ class BrowserActivity : Activity() {
 
                 // Tanpa ini Android ikut mematikan aplikasi, misalnya saat memori TV habis.
                 override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
-                    Toast.makeText(this@BrowserActivity, "Halaman berhenti bekerja", Toast.LENGTH_LONG).show()
-                    finish()
+                    LastStop(this@BrowserActivity).pageDied(crashed = detail?.didCrash() == true)
+                    reopen()
                     return true
                 }
 
@@ -370,6 +374,16 @@ class BrowserActivity : Activity() {
         fun focusAddress() {
             runOnUiThread { if (web.hasFocus()) showBar() }
         }
+
+        /** Dikirim berkala selama video diputar, supaya screensaver TV tidak muncul di tengah film. */
+        @JavascriptInterface
+        fun watching() {
+            runOnUiThread {
+                web.keepScreenOn = true
+                web.removeCallbacks(letSleep)
+                web.postDelayed(letSleep, AWAKE_MS)
+            }
+        }
     }
 
     /** Tautan http:// dicoba lewat HTTPS. Situs yang terus mengalihkan balik ke http dihentikan. */
@@ -383,6 +397,24 @@ class BrowserActivity : Activity() {
         lastUpgradeAt = now
         web.loadUrl(url)
     }
+
+    /** Membuka lagi halaman yang mesinnya mati. Bila segera mati lagi, browser ditutup supaya tidak berputar terus. */
+    private fun reopen() {
+        val url = currentPage()
+        val now = SystemClock.elapsedRealtime()
+        val repeated = now - diedAt < RETRY_GAP_MS
+        diedAt = now
+        if (url == null || repeated) {
+            Toast.makeText(this, "Halaman berhenti bekerja", Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+        Toast.makeText(this, "Halaman berhenti sendiri, dibuka lagi", Toast.LENGTH_LONG).show()
+        intent.putExtra(EXTRA_URL, url)
+        recreate()
+    }
+
+    private val letSleep = Runnable { web.keepScreenOn = false }
 
     private fun closeFullscreen() {
         val view = fullscreenView ?: return

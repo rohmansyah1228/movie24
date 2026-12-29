@@ -1,10 +1,12 @@
 package id.tubapustaka.tubamovietv
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
+import android.webkit.WebSettings
 import android.widget.ImageView
 import org.json.JSONArray
 import org.json.JSONObject
@@ -27,10 +29,11 @@ object Network {
         }
     }
 
-    fun download(url: String, maxBytes: Int, userAgent: String? = null): ByteArray {
+    fun download(url: String, maxBytes: Int, userAgent: String? = null, referer: String? = null): ByteArray {
         val connection = URL(url).openConnection() as HttpsURLConnection
         try {
             userAgent?.let { connection.setRequestProperty("User-Agent", it) }
+            referer?.let { connection.setRequestProperty("Referer", it) }
             connection.connectTimeout = 10_000
             connection.readTimeout = 15_000
             if (connection.responseCode != 200) throw IOException("Server menjawab HTTP ${connection.responseCode}")
@@ -79,22 +82,29 @@ object Posters {
     /** Poster bawaan aplikasi didahulukan, selebihnya diunduh dari alamat di katalog. */
     fun show(view: ImageView, movie: Movie, targetWidth: Int) {
         val bundled = FreeMovies.posterOf(movie)
-        into(view, if (bundled == null) movie.posterUrl else null, targetWidth)
+        into(view, if (bundled == null) movie.posterUrl else null, targetWidth, if (movie.webPage) movie.streamUrl else null)
         if (bundled != null) view.setImageResource(bundled)
     }
 
     fun clear(view: ImageView) = into(view, null, 0)
 
-    fun into(view: ImageView, url: String?, targetWidth: Int) {
+    /** Membebaskan memori sebelum halaman web dibuka; memori TV biasanya kecil. */
+    fun forget() = cache.evictAll()
+
+    /** [page] adalah halaman yang memuat gambar ini. Banyak situs menolak permintaan yang bukan dari browser dan halamannya. */
+    fun into(view: ImageView, url: String?, targetWidth: Int, page: String? = null) {
         view.tag = url
         // Kartu kecil dan latar besar memakai gambar yang sama dengan ukuran berbeda.
         val key = "$targetWidth $url"
         val cached = cache.get(key)
         view.setImageBitmap(cached)
         if (url == null || cached != null) return
+        val agent = page?.let { browserAgent(view.context) }
+        // Seperti browser, hanya alamat depan situsnya yang disebut.
+        val referer = page?.let { "https://${URL(it).host}/" }
         Network.run({
             // Lewati antrean poster untuk kartu yang sudah digulir lewat.
-            if (view.tag == url) decode(Network.download(url, MAX_BYTES), targetWidth) else null
+            if (view.tag == url) decode(Network.download(url, MAX_BYTES, agent, referer), targetWidth) else null
         }) { result ->
             val bitmap = result.getOrNull() ?: return@run
             cache.put(key, bitmap)
@@ -102,6 +112,11 @@ object Posters {
             if (view.tag == url) view.setImageBitmap(bitmap)
         }
     }
+
+    private var agent: String? = null
+
+    private fun browserAgent(context: Context): String? =
+        agent ?: runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull().also { agent = it }
 
     private fun decode(bytes: ByteArray, targetWidth: Int): Bitmap? {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }

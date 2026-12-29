@@ -51,6 +51,7 @@ class SettingsActivity : Activity() {
             addView(label("Movie 24 versi ${updates.installedVersion}", 15f))
             addView(updateButton, button().apply { topMargin = dp(14) })
             addView(status, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(4), dp(4), 0, 0) })
+            LastStop(context).describe()?.let { addView(note(it)) }
         }
         setContentView(ScrollView(this).apply {
             setBackgroundColor(COLOR_BG)

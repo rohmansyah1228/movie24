@@ -618,6 +618,13 @@
     move(data.dir, frame);
   }
 
+  // Memberi tahu aplikasi bahwa ada yang sedang ditonton, supaya layar tidak dimatikan.
+  function reportWatching() {
+    if (!window.TubaTV || !window.TubaTV.watching) return;
+    const playing = rootsIn(document).some(root => [...root.querySelectorAll('video')].some(v => !v.paused && !v.ended && !decorative(v)));
+    if (playing) window.TubaTV.watching();
+  }
+
   // Memasang ulang pendengar yang sama tidak menggandakannya.
   function listen() {
     addEventListener('click', stayHere, true);
@@ -630,9 +637,11 @@
     addEventListener('scroll', onMoved, { capture: true, passive: true });
     document.addEventListener('fullscreenchange', onFullscreen);
     addEventListener('message', onMessage, true);
+    addEventListener('playing', reportWatching, true);
   }
 
   listen();
+  setInterval(reportWatching, 20000);
   // document.open() menghapus semua pendengar; pemutar di iframe sering ditulis dengan cara ini.
   new MutationObserver(listen).observe(document, { childList: true });
 })();

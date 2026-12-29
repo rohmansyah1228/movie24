@@ -23,7 +23,7 @@ class SiteFilmStore(context: Context) {
 
     fun films(url: String): List<Movie> = runCatching {
         val array = JSONObject(prefs.getString(url, null) ?: return emptyList()).getJSONArray("films")
-        (0 until array.length()).mapNotNull { Movie.fromJson(array.getJSONObject(it)) }
+        (0 until array.length()).mapNotNull { Movie.fromJson(array.getJSONObject(it))?.copy(webPage = true) }
     }.getOrDefault(emptyList())
 
     /** Gambar kartu film ini di halaman depan situsnya. Alamat episodenya bisa lebih panjang daripada di kartu. */

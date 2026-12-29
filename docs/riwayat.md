@@ -140,3 +140,9 @@ Pemeriksaan bug atas Tahap 8. Setiap bug punya tes di `BugHuntTest.kt`.
 - Tautan jendela baru ke subdomain, alamat tanpa `www`, atau `http` di situs yang sama dibuka di halaman ini; situs lain tetap ditolak.
 - Bingkai kuning: tampak di pemutar layar penuh dan dialog pada WebView tanpa popover, tepat letaknya di situs ber-CSS zoom, dan muncul di banner tautan yang berisi video.
 - Wadah besar yang dipilih tidak lagi ditelusuri ulang setiap 200 ms.
+
+### 0.11.5
+- Poster film dari situs diminta dengan identitas browser dan alamat depan situsnya (Referer), karena sebagian situs menolak permintaan tanpa keduanya. Situs dengan pemeriksaan anti-bot (captcha) tetap bisa tanpa gambar.
+- Bila mesin halaman web mati di tengah tontonan, halamannya dibuka lagi. Bila mati lagi dalam satu menit, browser ditutup.
+- Layar dijaga menyala selama halaman memutar video, juga bila videonya tidak layar penuh.
+- Gambar beranda dilepas dari memori sebelum browser dibuka. Pengaturan menampilkan kapan dan mengapa aplikasi terakhir berhenti sendiri.

@@ -11,7 +11,9 @@ data class Movie(
     val streamUrl: String,
     val posterUrl: String? = null,
     /** Poster tegak (panjang ke bawah). */
-    val tall: Boolean = false
+    val tall: Boolean = false,
+    /** [streamUrl] adalah halaman situs, bukan berkas video; gambarnya diminta seperti dari halaman itu. */
+    val webPage: Boolean = false
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("title", title)

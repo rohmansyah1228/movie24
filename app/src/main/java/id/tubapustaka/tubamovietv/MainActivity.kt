@@ -260,7 +260,7 @@ class MainActivity : Activity() {
         val current = sources.all()
         val (pages, others) = current.partition { it.type == SourceType.PAGE }
         showCards(savedRow, pages.asReversed().map {
-            MovieCard(Movie(it.name, hostOf(it.url), "", it.url, it.imageUrl), note = "${hostOf(it.url)}  •  Tahan OK untuk menghapus")
+            MovieCard(Movie(it.name, hostOf(it.url), "", it.url, it.imageUrl, webPage = true), note = "${hostOf(it.url)}  •  Tahan OK untuk menghapus")
         })
         // Menyimpan film tidak mengubah baris situs; membangunnya ulang hanya membuat fokus melompat.
         if (others == shownSources) return

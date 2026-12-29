@@ -122,6 +122,40 @@ class RegressionTest {
         assertTrue(browser.isFinishing)
     }
 
+    @Test fun `halaman dibuka lagi setelah proses halaman mati di tengah film`() {
+        val url = "https://a.invalid/film/1"
+        val controller = Robolectric.buildActivity(BrowserActivity::class.java, Intent().putExtra(BrowserActivity.EXTRA_URL, "https://a.invalid")).setup()
+        val browser = controller.get()
+        val web = browser.all().filterIsInstance<WebView>().single()
+        web.loadUrl(url)
+        android.os.SystemClock.setCurrentTimeMillis(10_000_000)
+        web.webViewClient.onRenderProcessGone(web, null)
+        idle()
+        assertFalse("browser ditutup", browser.isFinishing)
+        assertEquals(url, browser.intent.getStringExtra(BrowserActivity.EXTRA_URL))
+        val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
+        assertTrue(settings.all().filterIsInstance<TextView>().any { it.text.startsWith("Terakhir berhenti") })
+
+        // Halaman yang langsung mati lagi tidak boleh berputar terus.
+        val again = Robolectric.buildActivity(BrowserActivity::class.java, Intent().putExtra(BrowserActivity.EXTRA_URL, url)).setup().get()
+        val second = again.all().filterIsInstance<WebView>().single()
+        second.webViewClient.onRenderProcessGone(second, null)
+        idle()
+        assertTrue(again.isFinishing)
+    }
+
+    @Test fun `layar tetap menyala selama halaman memutar video`() {
+        val browser = Robolectric.buildActivity(BrowserActivity::class.java, Intent().putExtra(BrowserActivity.EXTRA_URL, "https://a.invalid")).setup().get()
+        val web = browser.all().filterIsInstance<WebView>().single()
+        val bridge = shadowOf(web).getJavascriptInterface("TubaTV")
+        assertFalse(web.keepScreenOn)
+        bridge.javaClass.getDeclaredMethod("watching").apply { isAccessible = true }.invoke(bridge)
+        idle()
+        assertTrue(web.keepScreenOn)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(70))
+        assertFalse("tetap menyala walau video berhenti", web.keepScreenOn)
+    }
+
     @Test fun `kartu terfokus tetap terlihat setelah baris katalog berubah tinggi`() {
         val store = SourceStore(context)
         repeat(8) { store.save(Source("$it", "K$it", "https://localhost:1/$it.json", SourceType.CATALOG)) }
