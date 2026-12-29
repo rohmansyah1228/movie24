@@ -618,11 +618,25 @@
     move(data.dir, frame);
   }
 
-  // Memberi tahu aplikasi bahwa ada yang sedang ditonton, supaya layar tidak dimatikan.
+  const resumed = new WeakSet();
+
+  // Melanjutkan film yang terputus, sekali per video. Iklan pendek dan situs yang melanjutkan sendiri dibiarkan.
+  function resume(video) {
+    if (resumed.has(video) || !(video.duration >= 300)) return;
+    resumed.add(video);
+    const at = window.TubaTV.resumeAt(video.duration);
+    if (at > 0 && video.currentTime < 30) video.currentTime = at;
+  }
+
+  // Memberi tahu aplikasi bahwa ada yang sedang ditonton: layar tidak dimatikan dan posisinya dicatat.
   function reportWatching() {
     if (!window.TubaTV || !window.TubaTV.watching) return;
-    const playing = rootsIn(document).some(root => [...root.querySelectorAll('video')].some(v => !v.paused && !v.ended && !decorative(v)));
-    if (playing) window.TubaTV.watching();
+    const playing = rootsIn(document).flatMap(root => [...root.querySelectorAll('video')])
+      .filter(v => !v.paused && !v.ended && !decorative(v));
+    playing.forEach(resume);
+    // Film lebih panjang daripada cuplikan atau iklan yang ikut berjalan.
+    const video = playing.sort((a, b) => (b.duration || 0) - (a.duration || 0))[0];
+    if (video) window.TubaTV.watching(video.currentTime, video.duration || 0);
   }
 
   // Memasang ulang pendengar yang sama tidak menggandakannya.

@@ -37,6 +37,7 @@ class BrowserActivity : Activity() {
     companion object {
         private const val MAX_HTML_BYTES = 6 * 1024 * 1024
         const val EXTRA_URL = "initial_url"
+        private const val EXTRA_LIGHT = "without_images"
         private const val RETRY_GAP_MS = 60_000L
         private const val AWAKE_MS = 60_000L
         private var diedAt = -RETRY_GAP_MS
@@ -55,6 +56,10 @@ class BrowserActivity : Activity() {
     private lateinit var siteTiles: LinearLayout
     private lateinit var root: FrameLayout
     private lateinit var page: LinearLayout
+    private val watchSpot by lazy { WatchSpot(applicationContext) }
+
+    /** Salinan alamat halaman untuk PageBridge, yang berjalan di luar thread utama. */
+    @Volatile private var pageUrl = ""
     private var lastUpgrade = ""
     private var lastUpgradeAt = 0L
     private var fullscreenView: View? = null
@@ -141,6 +146,8 @@ class BrowserActivity : Activity() {
             settings.allowFileAccess = false
             settings.allowContentAccess = false
             settings.safeBrowsingEnabled = true
+            // Halaman yang baru saja mati dibuka lagi tanpa gambar agar memorinya cukup untuk film.
+            settings.blockNetworkImage = intent.hasExtra(EXTRA_LIGHT)
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(
                     view: WebView?,
@@ -155,7 +162,11 @@ class BrowserActivity : Activity() {
                 }
 
                 // Juga dipanggil saat situs berpindah halaman tanpa memuat ulang.
-                override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) = showAddress()
+                override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                    pageUrl = currentPage().orEmpty()
+                    if (pageUrl != intent.getStringExtra(EXTRA_LIGHT)) settings.blockNetworkImage = false
+                    showAddress()
+                }
 
                 override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                     if (request?.isForMainFrame != true) return
@@ -266,6 +277,7 @@ class BrowserActivity : Activity() {
         address.setText(value)
         welcome.visibility = View.GONE
         web.visibility = View.VISIBLE
+        pageUrl = value
         web.loadUrl(value)
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(address.windowToken, 0)
         web.requestFocus()
@@ -375,15 +387,23 @@ class BrowserActivity : Activity() {
             runOnUiThread { if (web.hasFocus()) showBar() }
         }
 
-        /** Dikirim berkala selama video diputar, supaya screensaver TV tidak muncul di tengah film. */
+        /**
+         * Dikirim berkala selama video diputar, supaya screensaver TV tidak muncul di tengah film
+         * dan posisinya (dalam detik) tercatat.
+         */
         @JavascriptInterface
-        fun watching() {
+        fun watching(position: Double, duration: Double) {
+            watchSpot.record(pageUrl, position, duration)
             runOnUiThread {
                 web.keepScreenOn = true
                 web.removeCallbacks(letSleep)
                 web.postDelayed(letSleep, AWAKE_MS)
             }
         }
+
+        /** Detik untuk melanjutkan video sepanjang [duration] di halaman ini, atau nol. */
+        @JavascriptInterface
+        fun resumeAt(duration: Double): Double = watchSpot.at(pageUrl, duration)
     }
 
     /** Tautan http:// dicoba lewat HTTPS. Situs yang terus mengalihkan balik ke http dihentikan. */
@@ -409,8 +429,8 @@ class BrowserActivity : Activity() {
             finish()
             return
         }
-        Toast.makeText(this, "Halaman berhenti sendiri, dibuka lagi", Toast.LENGTH_LONG).show()
-        intent.putExtra(EXTRA_URL, url)
+        Toast.makeText(this, "Halaman berhenti sendiri, dibuka lagi tanpa gambar. Putar filmnya untuk melanjutkan.", Toast.LENGTH_LONG).show()
+        intent.putExtra(EXTRA_URL, url).putExtra(EXTRA_LIGHT, url)
         recreate()
     }
 

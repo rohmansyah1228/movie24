@@ -149,11 +149,68 @@ class RegressionTest {
         val web = browser.all().filterIsInstance<WebView>().single()
         val bridge = shadowOf(web).getJavascriptInterface("TubaTV")
         assertFalse(web.keepScreenOn)
-        bridge.javaClass.getDeclaredMethod("watching").apply { isAccessible = true }.invoke(bridge)
+        bridge.call("watching", 100.0, 6000.0)
         idle()
         assertTrue(web.keepScreenOn)
         shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(70))
         assertFalse("tetap menyala walau video berhenti", web.keepScreenOn)
+    }
+
+    private fun Any.call(name: String, vararg values: Double): Any? =
+        javaClass.getDeclaredMethod(name, *Array(values.size) { Double::class.javaPrimitiveType!! })
+            .apply { isAccessible = true }.invoke(this, *values.toTypedArray())
+
+    @Test fun `beranda melepas semua gambar selama browser dibuka`() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val home = controller.get()
+        idle()
+        fun pictures() = home.all().filterIsInstance<PosterView>().count { (it.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap != null }
+        val before = pictures()
+        assertTrue("gambar: $before", before > 2)
+        val focused = home.window.currentFocus
+        home.all().first { it is TextView && it.text.toString() == "Buka browser" }.performClick()
+        controller.pause().stop()
+        idle()
+        assertEquals(0, pictures())
+        controller.restart().start().resume()
+        idle()
+        assertEquals("gambar kembali", before, pictures())
+        assertSame("fokus tetap", focused, home.window.currentFocus)
+    }
+
+    @Test fun `film dilanjutkan dan halaman diringankan setelah mesinnya mati`() {
+        val url = "https://a.invalid/film/7"
+        fun open(intent: Intent) = Robolectric.buildActivity(BrowserActivity::class.java, intent).setup().get()
+        fun Activity.web() = all().filterIsInstance<WebView>().single()
+        fun Activity.bridge() = shadowOf(web()).getJavascriptInterface("TubaTV")
+        android.os.SystemClock.setCurrentTimeMillis(20_000_000)
+        val browser = open(Intent().putExtra(BrowserActivity.EXTRA_URL, url))
+        assertFalse(browser.web().settings.blockNetworkImage)
+        browser.bridge().call("watching", 1500.0, 6000.0)
+        idle()
+        browser.bridge().call("watching", 5.0, 6000.0) // Awal film tidak menghapus catatan.
+        browser.bridge().call("watching", 90.0, 120.0) // Iklan tidak dicatat.
+        browser.bridge().call("watching", 90.0, Double.POSITIVE_INFINITY) // Siaran langsung juga tidak.
+        idle()
+        browser.web().webViewClient.onRenderProcessGone(browser.web(), null)
+        idle()
+
+        val again = open(browser.intent)
+        assertTrue("gambar halaman ditahan", again.web().settings.blockNetworkImage)
+        assertEquals(1500.0, again.bridge().call("resumeAt", 6000.4))
+        assertEquals("video lain", 0.0, again.bridge().call("resumeAt", 3000.0))
+        again.web().loadUrl("https://a.invalid/film/8")
+        again.web().webViewClient.doUpdateVisitedHistory(again.web(), "https://a.invalid/film/8", false)
+        assertFalse(again.web().settings.blockNetworkImage)
+        assertEquals("halaman lain", 0.0, again.bridge().call("resumeAt", 6000.0))
+
+        // Dibuka lagi dari beranda, juga setelah aplikasinya sendiri mati.
+        val later = open(Intent().putExtra(BrowserActivity.EXTRA_URL, url))
+        assertFalse(later.web().settings.blockNetworkImage)
+        assertEquals(1500.0, later.bridge().call("resumeAt", 6000.0))
+        later.bridge().call("watching", 5900.0, 6000.0)
+        idle()
+        assertEquals("film sudah selesai", 0.0, later.bridge().call("resumeAt", 6000.0))
     }
 
     @Test fun `kartu terfokus tetap terlihat setelah baris katalog berubah tinggi`() {

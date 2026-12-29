@@ -146,3 +146,8 @@ Pemeriksaan bug atas Tahap 8. Setiap bug punya tes di `BugHuntTest.kt`.
 - Bila mesin halaman web mati di tengah tontonan, halamannya dibuka lagi. Bila mati lagi dalam satu menit, browser ditutup.
 - Layar dijaga menyala selama halaman memutar video, juga bila videonya tidak layar penuh.
 - Gambar beranda dilepas dari memori sebelum browser dibuka. Pengaturan menampilkan kapan dan mengapa aplikasi terakhir berhenti sendiri.
+
+### 0.11.6 — hemat memori
+- Beranda melepas semua gambarnya selama browser dibuka dan memuatnya lagi saat kembali.
+- Posisi film di halaman web dicatat setiap 20 detik di perangkat, lalu dilanjutkan bila halaman yang sama dibuka lagi, juga setelah aplikasinya mati. Hanya film terakhir yang diingat; iklan dan siaran langsung tidak dicatat.
+- Halaman yang mesinnya mati dibuka lagi tanpa gambar supaya memorinya cukup untuk video. Gambar kembali normal di halaman berikutnya.

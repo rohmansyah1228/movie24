@@ -46,6 +46,9 @@ class MainActivity : Activity() {
     private val siteFilms by lazy { SiteFilmStore(this) }
     private var remoteUsed = false
     private var shownSources: List<Source>? = null
+    private var shownCard: MovieCard? = null
+    private var browserOpened = false
+    private var postersReleased = false
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -80,7 +83,7 @@ class MainActivity : Activity() {
         // Kartu RecyclerView baru ada setelah layout.
         rows.post {
             if (remoteUsed || window.decorView.isInTouchMode) return@post
-            (listOf(historyRow, savedRow) + sourceRows + freeRow)
+            allRows()
                 .firstOrNull { it.adapter.itemCount > 0 }?.list?.requestFocus()
         }
     }
@@ -101,6 +104,27 @@ class MainActivity : Activity() {
         rows.post(::showFirstCard)
     }
 
+    override fun onStart() {
+        super.onStart()
+        browserOpened = false
+        if (!postersReleased) return
+        postersReleased = false
+        allRows().forEach { it.adapter.restorePosters() }
+        shownCard?.let(::showHero)
+    }
+
+    /** Beranda yang tertutup browser tidak perlu gambar; memorinya lebih berguna untuk film. */
+    override fun onStop() {
+        super.onStop()
+        if (!browserOpened) return
+        postersReleased = true
+        allRows().forEach { it.adapter.releasePosters() }
+        Posters.clear(backdrop)
+        Posters.forget()
+    }
+
+    private fun allRows() = listOf(historyRow, savedRow) + sourceRows + freeRow
+
     override fun onPause() {
         sources.onChange(null)
         siteLoader.stop()
@@ -110,7 +134,7 @@ class MainActivity : Activity() {
     /** Dengan layar sentuh tidak ada kartu terfokus, jadi kartu pertama yang ditampilkan. */
     private fun showFirstCard() {
         if (!window.decorView.isInTouchMode && heroTitle.text.isNotEmpty()) return
-        (listOf(historyRow, savedRow) + sourceRows + freeRow)
+        allRows()
             .firstNotNullOfOrNull { it.adapter.currentList.firstOrNull() }?.let(::showHero)
     }
 
@@ -136,7 +160,7 @@ class MainActivity : Activity() {
             setImageResource(R.drawable.logo)
             contentDescription = getString(R.string.app_name)
         }, LinearLayout.LayoutParams(-2, dp(34)))
-        addView(tvButton("Buka browser", R.drawable.ic_globe) { open(BrowserActivity::class.java) }, LinearLayout.LayoutParams(-2, dp(40)).apply { marginStart = dp(28) })
+        addView(tvButton("Buka browser", R.drawable.ic_globe) { openBrowser(null) }, LinearLayout.LayoutParams(-2, dp(40)).apply { marginStart = dp(28) })
         addView(
             tvButton("Kelola sumber", R.drawable.ic_list_add) { open(SourceSettingsActivity::class.java) },
             LinearLayout.LayoutParams(-2, dp(40)).apply { marginStart = dp(12) }
@@ -174,12 +198,14 @@ class MainActivity : Activity() {
 
     private fun showHero(card: MovieCard) {
         val movie = card.movie
+        shownCard = card
         showHero(movie.title, card.note ?: movie.genre, movie.description)
         backdrop.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, placeholderColors(movie.title))
         Posters.show(backdrop, movie, dp(640))
     }
 
     private fun showHero(source: Source) {
+        shownCard = null
         showHero(source.name, "Situs web", Uri.parse(source.url).host.orEmpty())
         backdrop.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, placeholderColors(source.name))
         Posters.clear(backdrop)
@@ -274,6 +300,7 @@ class MainActivity : Activity() {
         }
         siteTiles.addView(siteTile("Tambah situs", R.drawable.ic_list_add, {
             showHero("Tambah situs", "", "Simpan situs streaming resmi supaya film di halaman depannya tampil di beranda.")
+            shownCard = null
             backdrop.background = null
             Posters.clear(backdrop)
         }) { open(SourceSettingsActivity::class.java) })
@@ -392,8 +419,12 @@ class MainActivity : Activity() {
 
     private fun openSaved(page: Movie) = openSite(page.streamUrl)
 
-    private fun openSite(url: String) =
+    private fun openSite(url: String) = openBrowser(url)
+
+    private fun openBrowser(url: String?) {
+        browserOpened = true
         startActivity(Intent(this, BrowserActivity::class.java).putExtra(BrowserActivity.EXTRA_URL, url))
+    }
 
     private fun play(movie: Movie) {
         startActivity(

@@ -113,6 +113,7 @@ class MovieAdapter(
             addView(frame, LinearLayout.LayoutParams(-1, context.dp(size.posterHeight)))
             addView(title)
         }
+        posters += poster
         val holder = Holder(card, frame, poster, placeholder, title, watched, remaining, progressBar)
         fun current() = holder.bindingAdapterPosition.takeIf { it != RecyclerView.NO_POSITION }?.let(::getItem)
         card.highlightOnFocus(frame) { focused ->
@@ -139,6 +140,14 @@ class MovieAdapter(
         holder.remaining.layoutParams = LinearLayout.LayoutParams(0, -1, 1f - done)
         Posters.show(holder.poster, movie, context.dp(size.width))
     }
+
+    /** Semua gambar kartu yang pernah dibuat, termasuk yang sedang disimpan RecyclerView. */
+    private val posters = mutableListOf<ImageView>()
+
+    fun releasePosters() = posters.forEach(Posters::clear)
+
+    /** Payload menjaga kartu, dan fokus remote di atasnya, tetap sama. */
+    fun restorePosters() = notifyItemRangeChanged(0, itemCount, Unit)
 
     private object Diff : DiffUtil.ItemCallback<MovieCard>() {
         override fun areItemsTheSame(a: MovieCard, b: MovieCard) = a.movie.streamUrl == b.movie.streamUrl

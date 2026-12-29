@@ -88,7 +88,7 @@ object Posters {
 
     fun clear(view: ImageView) = into(view, null, 0)
 
-    /** Membebaskan memori sebelum halaman web dibuka; memori TV biasanya kecil. */
+    /** Membebaskan memori selama halaman web dibuka; memori TV biasanya kecil. */
     fun forget() = cache.evictAll()
 
     /** [page] adalah halaman yang memuat gambar ini. Banyak situs menolak permintaan yang bukan dari browser dan halamannya. */
@@ -107,9 +107,10 @@ object Posters {
             if (view.tag == url) decode(Network.download(url, MAX_BYTES, agent, referer), targetWidth) else null
         }) { result ->
             val bitmap = result.getOrNull() ?: return@run
+            // Kartu bisa sudah didaur ulang untuk film lain, atau dilepas, selama unduhan.
+            if (view.tag != url) return@run
             cache.put(key, bitmap)
-            // Kartu bisa sudah didaur ulang untuk film lain selama unduhan.
-            if (view.tag == url) view.setImageBitmap(bitmap)
+            view.setImageBitmap(bitmap)
         }
     }
 
