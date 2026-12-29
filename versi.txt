@@ -1,5 +1,5 @@
-versionCode=24
-versionName=0.11.8
-file=Movie24-0.11.8.apk
-sha256=5dbcebf286c060923b10c4e8bcd73d0df53a21d7d99cc6bf391dea4047140082
-notes=Garis waktu bisa digeser dengan remote, pemutar lebih mudah dipilih, dan aplikasi tidak lagi keluar saat internet putus atau memori penuh.
+versionCode=25
+versionName=0.11.9
+file=Movie24-0.11.9.apk
+sha256=b94abb47f0306eef81da8bf95f27daeab4dc2bf4a4f09c7359393abbc69b71ec
+notes=Perbaikan bug: geser garis waktu lebih terkendali, film tamat tidak diputar ulang, pilihan tidak hilang setelah ganti server, dan pesan internet putus lebih mudah dipakai.
