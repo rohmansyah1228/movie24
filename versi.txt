@@ -1,5 +1,5 @@
-versionCode=25
-versionName=0.11.9
-file=Movie24-0.11.9.apk
-sha256=b94abb47f0306eef81da8bf95f27daeab4dc2bf4a4f09c7359393abbc69b71ec
-notes=Perbaikan bug: geser garis waktu lebih terkendali, film tamat tidak diputar ulang, pilihan tidak hilang setelah ganti server, dan pesan internet putus lebih mudah dipakai.
+versionCode=28
+versionName=0.12.1
+file=Movie24-0.12.1.apk
+sha256=71776ed451d0a56e9f5d5dbf33db187f1093f9a6abb8d0c7119b081acc4e0593
+notes=Kontrol video baru yang sama di semua situs, tombol situs dan lewati iklan lebih mudah dijangkau, dan pesan yang jelas saat video gagal atau masih memuat.
