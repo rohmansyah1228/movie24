@@ -1,5 +1,5 @@
-versionCode=23
-versionName=0.11.7
-file=Movie24-0.11.7.apk
-sha256=95fd47745bec6895906a97dc924c70e8061f39c0935f77f0ab92aa904c1bfe95
-notes=Perbaikan pemutaran video: sambung ulang otomatis, subtitle situs di layar penuh, dan tombol putar/jeda di remote.
+versionCode=24
+versionName=0.11.8
+file=Movie24-0.11.8.apk
+sha256=5dbcebf286c060923b10c4e8bcd73d0df53a21d7d99cc6bf391dea4047140082
+notes=Garis waktu bisa digeser dengan remote, pemutar lebih mudah dipilih, dan aplikasi tidak lagi keluar saat internet putus atau memori penuh.
