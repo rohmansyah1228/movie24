@@ -29,6 +29,7 @@
   let labelTimer = 0;
   const quietFrames = new WeakMap(); // Iframe yang isinya mengurus bingkainya sendiri atau sedang memutar.
   let wasQuiet = null;
+  let reportedAt = 0;
   let judged = {}; // Penilaian terakhir apakah elemen besar yang dipilih adalah pemutar.
   let remote = null; // true: tombol terakhir dari remote, false: sentuhan, null: belum dipakai.
   let typing = null; // Kolom teks yang sedang diketik (OK sudah ditekan).
@@ -101,18 +102,24 @@
     }
     if (deepFullscreen()) return el.tagName === 'IFRAME' || !!judged.video;
     // Sebelum diputar, bingkai tetap perlu supaya jelas bahwa videonya yang terpilih.
-    return el.tagName === 'IFRAME' ? quietFrames.get(el.contentWindow) === true : !!judged.video && !judged.video.paused;
+    return el.tagName === 'IFRAME' ? quietFrames.get(el.contentWindow) === 'play' : !!judged.video && !judged.video.paused;
   }
 
-  // Iframe pemutar melapor ke halaman induk agar bingkainya tidak ganda dan tidak menutupi film.
+  // Iframe melapor ke halaman induk: 'ring' bila bingkainya sudah digambar di dalam, 'play' selama
+  // filmnya berjalan. Tanpa ini bingkainya ganda atau menutupi film.
   function reportQuiet() {
     if (window === top) return;
     const el = current();
-    const film = el && el.tagName === 'IFRAME' ? null : mainVideo(document);
-    const quiet = !!el && (el.tagName !== 'IFRAME' || quietFrames.get(el.contentWindow) === true || framed(false) !== null) || !!film && !film.paused;
-    if (quiet === wasQuiet) return;
-    wasQuiet = quiet;
-    parent.postMessage({ type: QUIET_MESSAGE, quiet }, '*');
+    let state = '';
+    if (framed(false)) state = 'ring';
+    else if (el && el.tagName === 'IFRAME') state = quietFrames.get(el.contentWindow) || '';
+    else {
+      const film = mainVideo(document);
+      if (film && !film.paused) state = 'play';
+    }
+    if (state === wasQuiet) return;
+    wasQuiet = state;
+    parent.postMessage({ type: QUIET_MESSAGE, state }, '*');
   }
 
   // Elemen yang perlu dibingkai beserta letaknya, atau null.
@@ -121,6 +128,7 @@
     if (!el) return null;
     const r = rectOf(el);
     if (!inView(r) || r.width < 1 || r.height < 1) return null;
+    if (el.tagName === 'IFRAME' && quietFrames.get(el.contentWindow) === 'ring') return null;
     const large = r.width > innerWidth * 0.7 && r.height > innerHeight * 0.7;
     return large && isPlayer(el, again) ? null : { el, r };
   }
@@ -136,7 +144,11 @@
   }
 
   function drawRing(raise) {
-    if (remote) reportQuiet();
+    // Menelusuri isi pemutar itu berat untuk TV, jadi selain saat ada perubahan cukup sesekali.
+    if (remote && (raise || Date.now() - reportedAt > 2000)) {
+      reportedAt = Date.now();
+      reportQuiet();
+    }
     const target = framed(raise);
     if (!target) {
       if (ring) ring.style.setProperty('display', 'none', 'important');
@@ -597,10 +609,17 @@
   // karena setiap lompatan memuat ulang film dan itu lambat di TV.
   function skip(video, forward, held) {
     if (!Number.isFinite(video.duration)) return;
-    if (!seeking || seeking.video !== video) seeking = { video, target: video.currentTime, count: 0 };
-    seeking.count = held ? seeking.count + 1 : 0;
-    const step = seeking.count > 20 ? 60 : seeking.count > 6 ? 30 : 10;
-    seeking.target = Math.min(video.duration, Math.max(0, seeking.target + (forward ? step : -step)));
+    const now = Date.now();
+    if (!seeking || seeking.video !== video) seeking = { video, target: video.currentTime, start: now, last: 0 };
+    if (!held) seeking.start = now;
+    // Dihitung dari lamanya ditahan, karena tiap remote mengulang tombol dengan kecepatan berbeda.
+    if (!held || now - seeking.last >= 100) {
+      const step = now - seeking.start < 1500 ? 10 : now - seeking.start < 4000 ? 30 : 60;
+      // Kebablasan ke kanan jangan sampai menamatkan film dan memulai episode berikutnya.
+      const end = video.duration >= 300 ? Math.max(video.duration - 5, video.currentTime) : video.duration;
+      seeking.target = Math.min(end, Math.max(0, seeking.target + (forward ? step : -step)));
+      seeking.last = now;
+    }
     showLabel(`${forward ? '▶▶' : '◀◀'}  ${clock(seeking.target)} / ${clock(video.duration)}`, video);
     clearTimeout(seeking.timer);
     seeking.timer = setTimeout(() => {
@@ -616,15 +635,19 @@
     if (!el || !el.matches(SLIDER)) return null;
     const video = fullscreenVideo() || mainVideo(document);
     if (!video) return null;
-    let name = '';
+    const r = rectOf(el);
+    const v = video.getBoundingClientRect();
+    // Slider yang jauh dari videonya, misalnya penyaring harga, bukan milik pemutar.
+    if (r.bottom < v.top - 20 || r.top > v.bottom + 80 || r.right < v.left || r.left > v.right) return null;
+    // Nama elemennya sendiri lebih dipercaya daripada nama wadahnya.
     for (let e = el, i = 0; e && i < 3; e = parentOf(e), i++) {
       if (e !== el && e.contains(video)) break;
-      name += ` ${e.id} ${e.getAttribute('class') || ''} ${e.getAttribute('aria-label') || ''} ${e.title || ''}`;
+      const name = `${e.id} ${e.getAttribute('class') || ''} ${e.getAttribute('aria-label') || ''} ${e.title || ''}`;
+      const seek = /seek|time|progress|scrub|durasi|waktu|posisi/i.test(name);
+      const volume = /vol|suara|sound/i.test(name);
+      if (volume !== seek) return volume ? { video, volume } : Number.isFinite(video.duration) ? { video, volume } : null;
     }
-    if (/vol|suara|sound/i.test(name)) return { video, volume: true };
-    if (!Number.isFinite(video.duration)) return null;
-    const wide = rectOf(el).width > video.getBoundingClientRect().width * 0.4;
-    return wide || /seek|time|progress|scrub|durasi|waktu|posisi/i.test(name) ? { video, volume: false } : null;
+    return r.width > v.width * 0.4 && Number.isFinite(video.duration) ? { video, volume: false } : null;
   }
 
   function slide({ video, volume }, forward, held) {
@@ -790,6 +813,10 @@
     drawRing(true);
   }
 
+  function onPlayState() {
+    drawRing(true);
+  }
+
   function onMoved() {
     drawRing(false);
   }
@@ -812,8 +839,13 @@
     }
     if (data && data.type === QUIET_MESSAGE) {
       event.stopImmediatePropagation();
-      quietFrames.set(event.source, data.quiet === true);
-      drawRing(false);
+      quietFrames.set(event.source, data.state);
+      drawRing(true);
+      // Isi iframe yang sedang dipilih baru saja diganti, misalnya setelah pindah server.
+      const frame = data.loaded && remote && current();
+      if (frame && frame.tagName === 'IFRAME' && frame.contentWindow === event.source) {
+        event.source.postMessage({ type: ENTER_MESSAGE }, '*');
+      }
       return;
     }
     if (!data || data.type !== MESSAGE || !['up', 'down', 'left', 'right'].includes(data.dir)) return;
@@ -849,17 +881,29 @@
   // --- Film yang mati karena internet putus. Pemutar situs sering menyerah dan tidak mencoba lagi. ---
 
   const RETRY_KEY = 'movie24-dimuat-ulang';
+  const PLAY_KEY = 'movie24-putar-lagi';
   let film = null;
   let checking = false;
 
   function watchFilm() {
     const now = Date.now();
+    if (document.hidden) {
+      // Aplikasi di latar belakang: film berhenti dengan wajar.
+      film = null;
+      return;
+    }
+    const almostOver = video => Number.isFinite(video.duration) && video.currentTime > video.duration * 0.95;
     if (!film || !film.video.isConnected) {
       const video = mainVideo(document);
-      film = video && !video.paused && video.duration >= 300 && video.currentTime > 0 ? { video, state: '', since: now } : null;
+      film = video && !video.paused && video.duration >= 300 && video.currentTime > 0 && !almostOver(video) ? { video, state: '', since: now } : null;
       return;
     }
     const { video } = film;
+    if (almostOver(video)) {
+      // Setelah tamat, situs wajar mengosongkan videonya.
+      film = null;
+      return;
+    }
     const buffered = video.buffered.length ? video.buffered.end(video.buffered.length - 1) : 0;
     const state = [video.currentTime, buffered, video.readyState, video.paused].join();
     if (state !== film.state) {
@@ -875,6 +919,7 @@
     fetch(location.href, { method: 'HEAD', cache: 'no-store' }).then(() => {
       if (now - Number(sessionStorage.getItem(RETRY_KEY) || 0) < 60000) return;
       sessionStorage.setItem(RETRY_KEY, String(now));
+      sessionStorage.setItem(PLAY_KEY, '1');
       location.reload();
     }).catch(() => {}).finally(() => { checking = false; });
   }
@@ -883,11 +928,12 @@
   function playAgain() {
     let waiting = 0;
     try {
-      if (Date.now() - Number(sessionStorage.getItem(RETRY_KEY) || 0) > 15000) return;
+      if (!sessionStorage.getItem(PLAY_KEY)) return;
+      sessionStorage.removeItem(PLAY_KEY);
     } catch (_) { return; }
     const timer = setInterval(() => {
       const video = mainVideo(document);
-      if (video && !video.paused || ++waiting > 30) clearInterval(timer);
+      if (video && !video.paused || document.hidden || ++waiting > 60) clearInterval(timer);
       else if (video && video.currentSrc) video.play().catch(() => {});
       else if (waiting === 5 && window !== top) {
         const cover = elementAt(innerWidth / 2, innerHeight / 2);
@@ -909,12 +955,21 @@
     document.addEventListener('fullscreenchange', onFullscreen);
     addEventListener('message', onMessage, true);
     addEventListener('playing', reportWatching, true);
+    addEventListener('playing', onPlayState, true);
+    addEventListener('pause', onPlayState, true);
   }
 
   listen();
   setInterval(reportWatching, 20000);
   setInterval(watchFilm, 5000);
   playAgain();
+  if (window !== top) {
+    parent.postMessage({ type: QUIET_MESSAGE, state: '' }, '*');
+    addEventListener('load', () => {
+      wasQuiet = null;
+      parent.postMessage({ type: QUIET_MESSAGE, state: '', loaded: true }, '*');
+    });
+  }
   // document.open() menghapus semua pendengar; pemutar di iframe sering ditulis dengan cara ini.
   new MutationObserver(listen).observe(document, { childList: true });
 })();

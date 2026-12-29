@@ -42,7 +42,10 @@ class BrowserActivity : Activity() {
         private const val RETRY_MS = 5_000L
         private const val RETRY_GAP_MS = 60_000L
         private const val AWAKE_MS = 60_000L
-        private var diedAt = -RETRY_GAP_MS
+        internal var diedAt = -RETRY_GAP_MS
+
+        /** Galat Wi-Fi yang tidak stabil, yang tidak punya kode sendiri di WebView. */
+        private val UNSTABLE = Regex("NETWORK_CHANGED|EMPTY_RESPONSE|HTTP2|QUIC|NETWORK_IO")
         private val OFFLINE_ERRORS = setOf<Int?>(
             WebViewClient.ERROR_HOST_LOOKUP, WebViewClient.ERROR_CONNECT, WebViewClient.ERROR_TIMEOUT, WebViewClient.ERROR_IO
         )
@@ -66,7 +69,8 @@ class BrowserActivity : Activity() {
     private lateinit var troubleButton: TextView
     private var onTroubleButton = {}
     private var pageFailed = false
-    private val retryPage = Runnable { reloadFailedPage() }
+    // Selagi alamat diketik, jangan memuat apa pun.
+    private val retryPage = Runnable { if (address.hasFocus()) retryLater() else reloadFailedPage() }
     private lateinit var siteTiles: LinearLayout
     private lateinit var root: FrameLayout
     private lateinit var page: LinearLayout
@@ -196,7 +200,7 @@ class BrowserActivity : Activity() {
 
                 override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                     if (request?.isForMainFrame != true) return
-                    showLoadError(error?.errorCode)
+                    showLoadError(error?.errorCode, error?.description?.toString().orEmpty())
                 }
 
                 override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler, error: SslError?) {
@@ -400,14 +404,20 @@ class BrowserActivity : Activity() {
     }
 
     /** Internet yang putus dicoba lagi sendiri; galat lain, misalnya alamat salah, dikembalikan ke pengguna. */
-    internal fun showLoadError(code: Int?) {
-        if (code !in OFFLINE_ERRORS) {
+    internal fun showLoadError(code: Int?, reason: String = "") {
+        if (code !in OFFLINE_ERRORS && !UNSTABLE.containsMatchIn(reason)) {
             Toast.makeText(this, "Halaman tidak bisa dibuka", Toast.LENGTH_LONG).show()
             showBar()
             return
         }
         pageFailed = true
-        showTrouble("Internet terputus. Halaman ini dicoba lagi otomatis…", "Coba sekarang", ::reloadFailedPage)
+        showTrouble("Internet terputus atau alamatnya salah.\nHalaman ini dicoba lagi otomatis…", "Coba sekarang", ::reloadFailedPage)
+        // Alamat yang salah ketik harus bisa langsung dibetulkan.
+        bar.visibility = View.VISIBLE
+        retryLater()
+    }
+
+    private fun retryLater() {
         web.removeCallbacks(retryPage)
         web.postDelayed(retryPage, RETRY_MS)
     }
@@ -418,7 +428,7 @@ class BrowserActivity : Activity() {
         troubleButton.text = button
         onTroubleButton = onClick
         trouble.visibility = View.VISIBLE
-        troubleButton.requestFocus()
+        if (!address.hasFocus()) troubleButton.requestFocus()
     }
 
     private fun hideTrouble() {
@@ -426,7 +436,7 @@ class BrowserActivity : Activity() {
         if (trouble.visibility != View.VISIBLE) return
         trouble.visibility = View.GONE
         web.visibility = View.VISIBLE
-        web.requestFocus()
+        if (!address.hasFocus()) web.requestFocus()
     }
 
     private fun reloadFailedPage() {
@@ -495,7 +505,8 @@ class BrowserActivity : Activity() {
 
     /** Membuka lagi halaman yang mesinnya mati. Bila segera mati lagi, pengguna yang memutuskan supaya tidak berputar terus. */
     private fun reopen() {
-        val url = currentPage()
+        // Halaman yang mati sebelum tersambung belum punya alamat di WebView.
+        val url = currentPage() ?: httpsUrlOrNull(pageUrl)
         val now = SystemClock.elapsedRealtime()
         val repeated = now - diedAt < RETRY_GAP_MS
         diedAt = now
@@ -565,11 +576,16 @@ class BrowserActivity : Activity() {
         if (keyCode != KeyEvent.KEYCODE_BACK) return super.onKeyUp(keyCode, event)
         val short = backPressed && !backHeld && !event.isCanceled
         backPressed = false
-        if (short) if (web.canGoBack()) web.goBack() else finish()
+        if (short) if (web.canGoBack()) {
+            pageFailed = false
+            hideTrouble()
+            web.goBack()
+        } else finish()
         return true
     }
 
     override fun onPause() {
+        web.removeCallbacks(retryPage)
         web.onPause()
         super.onPause()
     }
@@ -577,6 +593,7 @@ class BrowserActivity : Activity() {
     override fun onResume() {
         super.onResume()
         web.onResume()
+        if (pageFailed) retryLater()
         if (welcome.visibility == View.VISIBLE) showSavedSites()
     }
 

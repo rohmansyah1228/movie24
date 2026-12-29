@@ -47,6 +47,7 @@ class RegressionTest {
     private val context: Context get() = RuntimeEnvironment.getApplication()
 
     @Before fun remoteMode() = InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+    @Before fun forgetDeaths() { BrowserActivity.diedAt = -60_000L }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
     private fun waitForNetwork() = repeat(20) { Thread.sleep(50); idle() }
@@ -129,6 +130,8 @@ class RegressionTest {
         val browser = Robolectric.buildActivity(BrowserActivity::class.java, Intent().putExtra(BrowserActivity.EXTRA_URL, url)).setup().get()
         val web = browser.all().filterIsInstance<WebView>().single()
         val client = web.webViewClient
+        idle()
+        browser.leaveAddress()
         browser.showLoadError(android.webkit.WebViewClient.ERROR_HOST_LOOKUP)
         client.onPageFinished(web, url)
         idle()
@@ -145,6 +148,85 @@ class RegressionTest {
         assertFalse("pesan hilang setelah halaman terbuka", browser.shownTexts().any { it.startsWith("Internet terputus") })
         shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(60))
         assertEquals("tidak dimuat ulang lagi", before + 2, shadowOf(web).reloadInvocations)
+    }
+
+    /** WebView tiruan selalu menolak fokus, sehingga fokus jatuh ke kolom alamat. Di TV, halamannya yang terpilih. */
+    private fun BrowserActivity.leaveAddress() {
+        val web = all().filterIsInstance<WebView>().single()
+        assertFalse("tiruannya kini bisa fokus, fungsi ini tidak perlu lagi", web.requestFocus())
+        all().first { it is TextView && it.text.toString() == "Buka" }.requestFocus()
+        assertFalse(all().filterIsInstance<EditText>().single().isFocused)
+    }
+
+    private class Failed(val controller: org.robolectric.android.controller.ActivityController<BrowserActivity>) {
+        val browser: BrowserActivity = controller.get()
+        val web: WebView = find(browser.window.decorView)!!
+        private fun find(view: View): WebView? = view as? WebView
+            ?: (view as? ViewGroup)?.let { group -> (0 until group.childCount).firstNotNullOfOrNull { find(group.getChildAt(it)) } }
+        fun pass(seconds: Long) = shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(seconds))
+    }
+
+    private fun offline(url: String = "https://a.invalid/film/1") = Failed(
+        Robolectric.buildActivity(BrowserActivity::class.java, Intent().putExtra(BrowserActivity.EXTRA_URL, url)).setup()
+    ).apply {
+        idle()
+        browser.leaveAddress()
+        browser.showLoadError(android.webkit.WebViewClient.ERROR_HOST_LOOKUP)
+        web.webViewClient.onPageFinished(web, url)
+        idle()
+    }
+
+    @Test fun `Back dari pesan internet putus langsung membuka halaman sebelumnya`() {
+        val page = offline()
+        shadowOf(page.web).pushEntryToHistory("https://a.invalid/")
+        shadowOf(page.web).pushEntryToHistory("https://a.invalid/film/1")
+        assertTrue(page.web.canGoBack())
+        page.browser.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK))
+        page.browser.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK))
+        page.web.webViewClient.onPageFinished(page.web, "https://a.invalid/")
+        idle()
+        assertFalse("${page.browser.shownTexts()}", page.browser.shownTexts().any { it.startsWith("Internet terputus") })
+        page.pass(30)
+        assertEquals(0, shadowOf(page.web).reloadInvocations)
+    }
+
+    @Test fun `Wi-Fi yang berganti jaringan dianggap internet putus`() {
+        val browser = Robolectric.buildActivity(BrowserActivity::class.java, Intent().putExtra(BrowserActivity.EXTRA_URL, "https://a.invalid/x")).setup().get()
+        browser.showLoadError(android.webkit.WebViewClient.ERROR_UNKNOWN, "net::ERR_NETWORK_CHANGED")
+        assertTrue(browser.shownTexts().any { it.startsWith("Internet terputus") })
+    }
+
+    @Test fun `alamat bisa diketik selagi halaman tidak terhubung`() {
+        val page = offline("https://alamat-salah.invalid/")
+        val address = page.browser.all().filterIsInstance<EditText>().single()
+        assertTrue("bilah alamat tampak", address.isShown)
+        address.requestFocus()
+        page.pass(20)
+        page.browser.showLoadError(android.webkit.WebViewClient.ERROR_HOST_LOOKUP)
+        idle()
+        assertTrue("fokus direbut", address.isFocused)
+        assertEquals("tidak dimuat ulang selagi mengetik", 0, shadowOf(page.web).reloadInvocations)
+    }
+
+    @Test fun `percobaan ulang berhenti selama aplikasi di latar belakang`() {
+        val page = offline()
+        page.controller.pause()
+        page.pass(30)
+        assertEquals(0, shadowOf(page.web).reloadInvocations)
+        page.controller.resume()
+        page.pass(6)
+        assertEquals(1, shadowOf(page.web).reloadInvocations)
+    }
+
+    @Test fun `halaman yang mati sebelum selesai dibuka tetap dibuka lagi`() {
+        val url = "https://a.invalid/film/9"
+        android.os.SystemClock.setCurrentTimeMillis(30_000_000)
+        val browser = Robolectric.buildActivity(BrowserActivity::class.java, Intent().putExtra(BrowserActivity.EXTRA_URL, url)).setup().get()
+        val web = browser.all().filterIsInstance<WebView>().single()
+        web.loadUrl("about:blank") // Seperti WebView asli, yang belum punya alamat sebelum halamannya tersambung.
+        web.webViewClient.onRenderProcessGone(web, null)
+        idle()
+        assertEquals(url, browser.intent.getStringExtra(BrowserActivity.EXTRA_URL))
     }
 
     @Test fun `film di situs muncul di lanjutkan menonton`() {

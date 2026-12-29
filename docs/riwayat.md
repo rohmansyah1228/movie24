@@ -173,3 +173,11 @@ Video di situs:
 - Internet putus: halaman yang gagal dibuka dicoba lagi sendiri. Pemutar situs yang macet (40 detik tanpa kemajuan) atau menyerah dimuat ulang setelah situsnya bisa dihubungi, lalu film dilanjutkan.
 - Mesin halaman mati berulang tidak lagi menutup browser; ada pesan dan tombol Lanjutkan. Setelah mati sekali, WebRTC (P2P) dimatikan untuk halaman itu agar lebih hemat memori.
 - Film terakhir dari situs muncul di "Lanjutkan menonton", jadi bisa dilanjutkan juga setelah aplikasinya mati.
+
+### 0.11.9
+- Kecepatan geser garis waktu dihitung dari lamanya tombol ditahan (10, lalu 30 dan 60 detik), bukan dari banyaknya pengulangan. Dulu menahan 3 detik bisa melompat lebih dari 40 menit. Geseran berhenti 5 detik sebelum film tamat.
+- Slider lain di halaman (misalnya penyaring harga) tidak lagi menggeser film, dan garis waktu di dalam wadah bernama "volume" tidak lagi mengubah volume.
+- Film yang tamat, atau yang berhenti karena aplikasi di latar belakang, tidak lagi dianggap macet lalu dimuat ulang.
+- Setelah ganti server, pemutarnya tetap terpilih. Pemutar kecil tidak lagi berbingkai ganda, dan isi pemutar tidak ditelusuri terus-menerus.
+- Pesan internet putus: alamat bisa dibetulkan tanpa fokusnya direbut, Back membuka halaman sebelumnya, dan percobaan ulang berhenti selama aplikasi di latar belakang. Pergantian jaringan Wi-Fi juga dianggap putus.
+- Halaman yang mesinnya mati sebelum selesai dibuka tetap dibuka lagi, bukan kembali ke layar sambutan.
