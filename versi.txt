@@ -1,5 +1,5 @@
-versionCode=20
-versionName=0.11.4
-file=Movie24-0.11.4.apk
-sha256=c57846a626ea2737cfea730906cd3c6d4c559f177bcb5766bc2b89348b250800
-notes=Remote dan bingkai kuning lebih andal di berbagai situs.
+versionCode=21
+versionName=0.11.5
+file=Movie24-0.11.5.apk
+sha256=7d0103d8080dd1af6db80d03e00ffa2c2371f33b731ac5556eaffa99e9e7466c
+notes=Poster situs lebih banyak yang tampil, dan halaman dibuka lagi bila berhenti sendiri saat menonton.
