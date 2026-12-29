@@ -38,9 +38,17 @@ class BrowserActivity : Activity() {
         private const val MAX_HTML_BYTES = 6 * 1024 * 1024
         const val EXTRA_URL = "initial_url"
         private const val EXTRA_LIGHT = "without_images"
+        private const val EXTRA_WAIT = "wait_for_user"
+        private const val RETRY_MS = 5_000L
         private const val RETRY_GAP_MS = 60_000L
         private const val AWAKE_MS = 60_000L
         private var diedAt = -RETRY_GAP_MS
+        private val OFFLINE_ERRORS = setOf<Int?>(
+            WebViewClient.ERROR_HOST_LOOKUP, WebViewClient.ERROR_CONNECT, WebViewClient.ERROR_TIMEOUT, WebViewClient.ERROR_IO
+        )
+
+        /** Pemutar P2P menyimpan dan membagikan potongan film lewat WebRTC; tanpa itu film diambil langsung dari server. */
+        private const val NO_P2P = "try{for(const k of ['RTCPeerConnection','webkitRTCPeerConnection','RTCDataChannel'])delete window[k]}catch(e){}\n"
     }
 
     private lateinit var address: EditText
@@ -53,6 +61,12 @@ class BrowserActivity : Activity() {
     private var backHeld = false
     private lateinit var loadingBar: ProgressBar
     private lateinit var welcome: View
+    private lateinit var trouble: View
+    private lateinit var troubleText: TextView
+    private lateinit var troubleButton: TextView
+    private var onTroubleButton = {}
+    private var pageFailed = false
+    private val retryPage = Runnable { reloadFailedPage() }
     private lateinit var siteTiles: LinearLayout
     private lateinit var root: FrameLayout
     private lateinit var page: LinearLayout
@@ -135,6 +149,19 @@ class BrowserActivity : Activity() {
             )
         }
 
+        troubleText = label("", 26f, weight = EXTRABOLD).apply { gravity = Gravity.CENTER }
+        troubleButton = tvButton("") { onTroubleButton() }
+        trouble = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(COLOR_BG)
+            setPadding(dp(60), 0, dp(60), 0)
+            isClickable = true
+            visibility = View.GONE
+            addView(troubleText, LinearLayout.LayoutParams(-2, -2))
+            addView(troubleButton, LinearLayout.LayoutParams(-2, dp(48)).apply { topMargin = dp(24) })
+        }
+
         web = WebView(this).apply {
             defaultFocusHighlightEnabled = false
             settings.javaScriptEnabled = true
@@ -169,8 +196,7 @@ class BrowserActivity : Activity() {
 
                 override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                     if (request?.isForMainFrame != true) return
-                    Toast.makeText(this@BrowserActivity, "Halaman tidak bisa dibuka", Toast.LENGTH_LONG).show()
-                    showBar()
+                    showLoadError(error?.errorCode)
                 }
 
                 override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler, error: SslError?) {
@@ -197,6 +223,8 @@ class BrowserActivity : Activity() {
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
+                    // Dipanggil juga untuk halaman galat, setelah onReceivedError.
+                    if (!pageFailed) hideTrouble()
                     showAddress()
                     refreshSavedImage()
                     // Cadangan untuk WebView lama; skrip mengabaikan pemasangan ganda.
@@ -244,13 +272,14 @@ class BrowserActivity : Activity() {
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             // Memasang navigasi remote juga di dalam iframe pemutar.
-            WebViewCompat.addDocumentStartJavaScript(web, navScript, setOf("*"))
+            WebViewCompat.addDocumentStartJavaScript(web, if (intent.hasExtra(EXTRA_LIGHT)) NO_P2P + navScript else navScript, setOf("*"))
         }
         // Halaman kosong di balik layar sambutan tidak boleh merebut fokus remote.
         web.visibility = View.INVISIBLE
         page.addView(FrameLayout(this).apply {
             addView(web, FrameLayout.LayoutParams(-1, -1))
             addView(welcome, FrameLayout.LayoutParams(-1, -1))
+            addView(trouble, FrameLayout.LayoutParams(-1, -1))
             addView(menuButton, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(14), dp(14)) })
             addView(loadingBar, FrameLayout.LayoutParams(-1, dp(4), Gravity.TOP))
         }, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -261,7 +290,13 @@ class BrowserActivity : Activity() {
         val initialUrl = intent.getStringExtra(EXTRA_URL)
         if (!initialUrl.isNullOrBlank()) {
             address.setText(initialUrl)
-            loadAddress()
+            if (intent.getBooleanExtra(EXTRA_WAIT, false)) {
+                hideBar(always = true)
+                showTrouble("Memori TV penuh, halaman ini berhenti dua kali.\nTutup aplikasi lain, lalu lanjutkan filmnya.", "Lanjutkan") {
+                    hideTrouble()
+                    loadAddress()
+                }
+            } else loadAddress()
         } else {
             address.requestFocus()
         }
@@ -277,6 +312,9 @@ class BrowserActivity : Activity() {
         welcome.visibility = View.GONE
         web.visibility = View.VISIBLE
         pageUrl = value
+        pageFailed = false
+        intent.removeExtra(EXTRA_WAIT)
+        hideTrouble()
         // Halaman film boleh langsung memutar, seperti di Chrome. Halaman depan tidak, supaya cuplikannya tidak berisik.
         web.settings.mediaPlaybackRequiresUserGesture = isFrontPage(value)
         web.loadUrl(value)
@@ -361,9 +399,45 @@ class BrowserActivity : Activity() {
         }
     }
 
-    private fun hideBar() {
+    /** Internet yang putus dicoba lagi sendiri; galat lain, misalnya alamat salah, dikembalikan ke pengguna. */
+    internal fun showLoadError(code: Int?) {
+        if (code !in OFFLINE_ERRORS) {
+            Toast.makeText(this, "Halaman tidak bisa dibuka", Toast.LENGTH_LONG).show()
+            showBar()
+            return
+        }
+        pageFailed = true
+        showTrouble("Internet terputus. Halaman ini dicoba lagi otomatis…", "Coba sekarang", ::reloadFailedPage)
+        web.removeCallbacks(retryPage)
+        web.postDelayed(retryPage, RETRY_MS)
+    }
+
+    private fun showTrouble(text: String, button: String, onClick: () -> Unit) {
+        closeFullscreen()
+        troubleText.text = text
+        troubleButton.text = button
+        onTroubleButton = onClick
+        trouble.visibility = View.VISIBLE
+        troubleButton.requestFocus()
+    }
+
+    private fun hideTrouble() {
+        web.removeCallbacks(retryPage)
+        if (trouble.visibility != View.VISIBLE) return
+        trouble.visibility = View.GONE
+        web.visibility = View.VISIBLE
+        web.requestFocus()
+    }
+
+    private fun reloadFailedPage() {
+        web.removeCallbacks(retryPage)
+        pageFailed = false
+        web.reload()
+    }
+
+    private fun hideBar(always: Boolean = false) {
         // Di layar sambutan kolom alamat adalah satu-satunya isi yang berguna.
-        if (welcome.visibility == View.VISIBLE) return
+        if (welcome.visibility == View.VISIBLE && !always) return
         val wasShown = bar.visibility == View.VISIBLE
         bar.visibility = View.GONE
         showMenuButton()
@@ -394,8 +468,8 @@ class BrowserActivity : Activity() {
          */
         @JavascriptInterface
         fun watching(position: Double, duration: Double) {
-            watchSpot.record(pageUrl, position, duration)
             runOnUiThread {
+                watchSpot.record(pageUrl, web.title.orEmpty().trim(), position, duration)
                 web.keepScreenOn = true
                 web.removeCallbacks(letSleep)
                 web.postDelayed(letSleep, AWAKE_MS)
@@ -419,18 +493,19 @@ class BrowserActivity : Activity() {
         web.loadUrl(url)
     }
 
-    /** Membuka lagi halaman yang mesinnya mati. Bila segera mati lagi, browser ditutup supaya tidak berputar terus. */
+    /** Membuka lagi halaman yang mesinnya mati. Bila segera mati lagi, pengguna yang memutuskan supaya tidak berputar terus. */
     private fun reopen() {
         val url = currentPage()
         val now = SystemClock.elapsedRealtime()
         val repeated = now - diedAt < RETRY_GAP_MS
         diedAt = now
-        if (url == null || repeated) {
-            Toast.makeText(this, "Halaman berhenti bekerja", Toast.LENGTH_LONG).show()
-            finish()
+        if (url == null) {
+            intent.removeExtra(EXTRA_URL)
+            recreate()
             return
         }
-        Toast.makeText(this, "Halaman berhenti sendiri, dibuka lagi tanpa gambar. Putar filmnya untuk melanjutkan.", Toast.LENGTH_LONG).show()
+        intent.putExtra(EXTRA_WAIT, repeated)
+        if (!repeated) Toast.makeText(this, "Halaman berhenti sendiri, dibuka lagi tanpa gambar. Putar filmnya untuk melanjutkan.", Toast.LENGTH_LONG).show()
         intent.putExtra(EXTRA_URL, url).putExtra(EXTRA_LIGHT, url)
         recreate()
     }

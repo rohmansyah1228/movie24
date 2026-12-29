@@ -166,3 +166,10 @@ Video di situs:
 - Layar penuh memakai wadah pemutar situs, jadi subtitle dan tombolnya ikut tampil. Bawah menuju tombol pemutar, Atas kembali ke video.
 - Tombol putar, jeda, maju, dan mundur di remote mengatur video, juga yang berada di iframe.
 - OK di layar penuh tidak lagi memutar video iklan tersembunyi.
+
+### 0.11.8
+- Garis waktu pemutar situs bisa digeser dengan kiri/kanan (10 detik; ditahan 30 lalu 60 detik), termasuk yang dibuat situs sendiri. Tujuannya tertulis di layar dan video melompat sekali setelah tombol dilepas. Volume diatur dengan cara yang sama.
+- Pemutar yang belum berputar diberi bingkai, langsung terpilih begitu fokus masuk ke iframe-nya, dan OK memutarnya walau baru sampulnya yang tampak.
+- Internet putus: halaman yang gagal dibuka dicoba lagi sendiri. Pemutar situs yang macet (40 detik tanpa kemajuan) atau menyerah dimuat ulang setelah situsnya bisa dihubungi, lalu film dilanjutkan.
+- Mesin halaman mati berulang tidak lagi menutup browser; ada pesan dan tombol Lanjutkan. Setelah mati sekali, WebRTC (P2P) dimatikan untuk halaman itu agar lebih hemat memori.
+- Film terakhir dari situs muncul di "Lanjutkan menonton", jadi bisa dilanjutkan juga setelah aplikasinya mati.

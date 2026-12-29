@@ -31,6 +31,7 @@ class MainActivity : Activity() {
 
     private val sources by lazy { SourceStore(this) }
     private val history by lazy { HistoryStore(this) }
+    private val watchSpot by lazy { WatchSpot(this) }
     private lateinit var backdrop: ImageView
     private lateinit var heroTitle: TextView
     private lateinit var heroMeta: TextView
@@ -216,8 +217,8 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(0, 0, 0, dp(24))
         }
-        historyRow = makeRow("Lanjutkan menonton") { movie ->
-            history.remove(movie.streamUrl)
+        historyRow = makeRow("Lanjutkan menonton", onClick = { if (it.webPage) openSaved(it) else play(it) }) { movie ->
+            if (movie.webPage) watchSpot.clear() else history.remove(movie.streamUrl)
             refreshHistory()
             Toast.makeText(this, "Dihapus dari Lanjutkan menonton", Toast.LENGTH_SHORT).show()
         }
@@ -257,7 +258,11 @@ class MainActivity : Activity() {
             val minutes = ((it.durationMs - it.positionMs) / 60_000).coerceAtLeast(1)
             MovieCard(it.movie, it.positionMs.toFloat() / it.durationMs, "Sisa $minutes menit  •  Tahan OK untuk menghapus")
         }
-        showCards(historyRow, cards)
+        val page = watchSpot.last()?.let { (movie, progress) ->
+            val poster = sources.all().firstOrNull { it.url == movie.streamUrl }?.imageUrl ?: siteFilms.posterOf(movie.streamUrl)
+            MovieCard(movie.copy(posterUrl = poster), progress, "Sisa ${watchSpot.minutesLeft()} menit  •  Tahan OK untuk menghapus")
+        }
+        showCards(historyRow, listOfNotNull(page) + cards)
     }
 
     /** Baris kosong disembunyikan. */

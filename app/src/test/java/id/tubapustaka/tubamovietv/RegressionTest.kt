@@ -119,7 +119,50 @@ class RegressionTest {
         val browser = Robolectric.buildActivity(BrowserActivity::class.java).setup().get()
         val web = browser.all().filterIsInstance<WebView>().single()
         assertTrue(web.webViewClient.onRenderProcessGone(web, null))
-        assertTrue(browser.isFinishing)
+        assertFalse(browser.isFinishing)
+    }
+
+    private fun Activity.shownTexts() = all().filterIsInstance<TextView>().filter { it.isShown }.map { it.text.toString() }
+
+    @Test fun `internet putus menampilkan pesan lalu halaman dicoba lagi sendiri`() {
+        val url = "https://a.invalid/film/1"
+        val browser = Robolectric.buildActivity(BrowserActivity::class.java, Intent().putExtra(BrowserActivity.EXTRA_URL, url)).setup().get()
+        val web = browser.all().filterIsInstance<WebView>().single()
+        val client = web.webViewClient
+        browser.showLoadError(android.webkit.WebViewClient.ERROR_HOST_LOOKUP)
+        client.onPageFinished(web, url)
+        idle()
+        assertTrue("${browser.shownTexts()}", browser.shownTexts().any { it.startsWith("Internet terputus") })
+        assertEquals("Coba sekarang", (browser.window.currentFocus as TextView).text.toString())
+        val before = shadowOf(web).reloadInvocations
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(6))
+        assertEquals(before + 1, shadowOf(web).reloadInvocations)
+        browser.showLoadError(android.webkit.WebViewClient.ERROR_CONNECT)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(6))
+        assertEquals(before + 2, shadowOf(web).reloadInvocations)
+        client.onPageFinished(web, url)
+        idle()
+        assertFalse("pesan hilang setelah halaman terbuka", browser.shownTexts().any { it.startsWith("Internet terputus") })
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(60))
+        assertEquals("tidak dimuat ulang lagi", before + 2, shadowOf(web).reloadInvocations)
+    }
+
+    @Test fun `film di situs muncul di lanjutkan menonton`() {
+        val url = "https://a.invalid/film/7"
+        val browser = Robolectric.buildActivity(BrowserActivity::class.java, Intent().putExtra(BrowserActivity.EXTRA_URL, url)).setup().get()
+        val web = browser.all().filterIsInstance<WebView>().single()
+        shadowOf(web).getJavascriptInterface("TubaTV").call("watching", 1500.0, 6000.0)
+        idle()
+        assertEquals(url, WatchSpot(context).last()?.first?.streamUrl)
+        WatchSpot(context).record(url, "Film Tujuh", 1500.0, 6000.0)
+        val home = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        idle()
+        val card = home.all().first { it.contentDescription == "Film Tujuh, a.invalid" }
+        card.performClick()
+        assertEquals(url, shadowOf(home).nextStartedActivity.getStringExtra(BrowserActivity.EXTRA_URL))
+        card.performLongClick()
+        idle()
+        assertFalse(home.all().any { it.isShown && it.contentDescription == "Film Tujuh, a.invalid" })
     }
 
     @Test fun `halaman dibuka lagi setelah proses halaman mati di tengah film`() {
@@ -136,12 +179,21 @@ class RegressionTest {
         val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
         assertTrue(settings.all().filterIsInstance<TextView>().any { it.text.startsWith("Terakhir berhenti") })
 
-        // Halaman yang langsung mati lagi tidak boleh berputar terus.
+        // Halaman yang langsung mati lagi tidak boleh berputar terus, tetapi juga tidak boleh melempar ke beranda.
         val again = Robolectric.buildActivity(BrowserActivity::class.java, Intent().putExtra(BrowserActivity.EXTRA_URL, url)).setup().get()
         val second = again.all().filterIsInstance<WebView>().single()
         second.webViewClient.onRenderProcessGone(second, null)
         idle()
-        assertTrue(again.isFinishing)
+        assertFalse(again.isFinishing)
+        val third = Robolectric.buildActivity(BrowserActivity::class.java, again.intent).setup().get()
+        idle()
+        assertTrue("${third.shownTexts()}", third.shownTexts().any { it.startsWith("Memori TV penuh") })
+        val fresh = third.all().filterIsInstance<WebView>().single()
+        assertEquals("belum dimuat", null, shadowOf(fresh).lastLoadedUrl)
+        (third.window.currentFocus as TextView).performClick()
+        idle()
+        assertEquals(url, shadowOf(fresh).lastLoadedUrl)
+        assertFalse(third.shownTexts().any { it.startsWith("Memori TV penuh") })
     }
 
     @Test fun `layar tetap menyala selama halaman memutar video`() {
