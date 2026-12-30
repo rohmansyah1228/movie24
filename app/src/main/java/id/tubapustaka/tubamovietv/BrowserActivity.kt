@@ -80,6 +80,7 @@ class BrowserActivity : Activity() {
     private lateinit var root: FrameLayout
     private lateinit var page: LinearLayout
     private val watchSpot by lazy { WatchSpot(applicationContext) }
+    private val memoryLog by lazy { MemoryLog(applicationContext) }
 
     /** Salinan alamat halaman untuk PageBridge, yang berjalan di luar thread utama. */
     @Volatile private var pageUrl = ""
@@ -89,6 +90,7 @@ class BrowserActivity : Activity() {
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
     private val navScript by lazy {
         resources.openRawResource(R.raw.tv_nav).bufferedReader().use { it.readText() }
+            .replace("const SMALL_MEMORY = false;", "const SMALL_MEMORY = ${hasSmallMemory(this)};")
     }
 
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
@@ -181,6 +183,9 @@ class BrowserActivity : Activity() {
             settings.allowFileAccess = false
             settings.allowContentAccess = false
             settings.safeBrowsingEnabled = true
+            // Saat memori habis, mesin halaman yang dikorbankan, bukan seluruh aplikasi, supaya filmnya bisa dibuka lagi.
+            // Tidak dilonggarkan saat tersembunyi, karena video layar penuh memang menutupi WebView-nya.
+            setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, false)
             // Halaman yang baru saja mati dibuka lagi tanpa gambar agar memorinya cukup untuk film.
             settings.blockNetworkImage = intent.hasExtra(EXTRA_LIGHT)
             webViewClient = object : WebViewClient() {
@@ -284,7 +289,7 @@ class BrowserActivity : Activity() {
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             // Memasang navigasi remote juga di dalam iframe pemutar.
-            WebViewCompat.addDocumentStartJavaScript(web, if (intent.hasExtra(EXTRA_LIGHT)) NO_P2P + navScript else navScript, setOf("*"))
+            WebViewCompat.addDocumentStartJavaScript(web, if (intent.hasExtra(EXTRA_LIGHT) || !P2p(this).allowed) NO_P2P + navScript else navScript, setOf("*"))
         }
         // Halaman kosong di balik layar sambutan tidak boleh merebut fokus remote.
         web.visibility = View.INVISIBLE
@@ -486,6 +491,8 @@ class BrowserActivity : Activity() {
          */
         @JavascriptInterface
         fun watching(position: Double, duration: Double) {
+            // Di sini, karena mengukurnya terlalu lama untuk thread utama.
+            memoryLog.record()
             runOnUiThread {
                 watchSpot.record(pageUrl, web.title.orEmpty().trim(), position, duration)
                 web.keepScreenOn = true

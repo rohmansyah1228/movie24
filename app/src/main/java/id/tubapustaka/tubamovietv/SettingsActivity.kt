@@ -42,16 +42,27 @@ class SettingsActivity : Activity() {
         updateButton = tvButton("Periksa pembaruan", R.drawable.ic_download) { press() }
         status = label("", 14f, COLOR_MUTED).apply { setLineSpacing(0f, 1.25f) }
 
+        val p2p = P2p(this)
+        fun p2pText() = if (p2p.allowed) "Berbagi P2P: nyala" else "Berbagi P2P: mati"
+        val sharing = tvButton(p2pText()) {}
+        sharing.setOnClickListener {
+            p2p.allowed = !p2p.allowed
+            sharing.text = p2pText()
+        }
+
         val left = column("Film") {
             addView(sources, button())
             addView(films, button())
             addView(note("Aplikasi membaca ulang situs Anda setiap 3 jam. Tekan ini bila ingin lebih cepat."))
+            addView(sharing, button().apply { topMargin = dp(12) })
+            addView(note("Mati lebih hemat memori dan internet. Nyalakan bila player P2P tidak mau memutar. Berlaku saat film dibuka lagi."))
         }
         val right = column("Aplikasi") {
             addView(label("Movie 24 versi ${updates.installedVersion}", 15f))
             addView(updateButton, button().apply { topMargin = dp(14) })
             addView(status, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(4), dp(4), 0, 0) })
             LastStop(context).describe()?.let { addView(note(it)) }
+            MemoryLog(context).describe()?.let { addView(note(it)) }
         }
         setContentView(ScrollView(this).apply {
             setBackgroundColor(COLOR_BG)

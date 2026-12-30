@@ -114,7 +114,16 @@ class PlayerActivity : Activity() {
     override fun onStart() {
         super.onStart()
         val p = ExoPlayer.Builder(this)
-            .setLoadControl(DefaultLoadControl.Builder().setTargetBufferBytes(bufferBytes(Runtime.getRuntime().maxMemory())).build())
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setTargetBufferBytes(bufferBytes(Runtime.getRuntime().maxMemory()))
+                    // Sampai dua menit ke depan, selama masih muat di jatah memori di atas.
+                    .setBufferDurationsMs(
+                        60_000, 120_000,
+                        DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS, DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
+                    )
+                    .build()
+            )
             .setHandleAudioBecomingNoisy(true)
             .setAudioAttributes(
                 AudioAttributes.Builder()

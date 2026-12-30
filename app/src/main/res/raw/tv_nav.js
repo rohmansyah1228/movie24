@@ -1293,6 +1293,134 @@
     addEventListener('pause', onPlayState, true);
   }
 
+  // Pemutar HLS menyimpan semua bagian yang sudah ditonton sampai batas browser (sekitar 150 MB), dan di TV itu
+  // cukup untuk membuat Android mematikan aplikasi. Yang sudah lewat dibuang, tepat sebelum bagian baru dimasukkan:
+  // bagi pemutar, itu hanya terlihat sebagai pemasukan yang sedikit lebih lama.
+  // Diganti menjadi true oleh aplikasi di perangkat ber-RAM kecil.
+  const SMALL_MEMORY = false;
+  const KEEP_BEHIND = SMALL_MEMORY ? 10 : 20;
+  const MAX_BYTES = 36e6; // Hanya bila SMALL_MEMORY: dua menit lebih film 2 Mbps, tiga perempat menit film 6 Mbps.
+  const MIN_AHEAD = 15; // Sebanyak ini selalu boleh disimpan, seberapa pun besarnya.
+
+  function trimWatched() {
+    if (!window.SourceBuffer || !window.MediaSource) return;
+    const addresses = new WeakMap();
+    const owners = new WeakMap();
+    const { appendBuffer, remove, abort } = SourceBuffer.prototype;
+    const addSourceBuffer = MediaSource.prototype.addSourceBuffer;
+    const createObjectURL = URL.createObjectURL;
+    const seenBy = new WeakMap();
+    const waiting = new WeakMap(); // Pemasukan yang menunggu pembuangan selesai.
+
+    URL.createObjectURL = function (thing) {
+      const address = createObjectURL.apply(this, arguments);
+      if (thing instanceof MediaSource) addresses.set(thing, address);
+      return address;
+    };
+    MediaSource.prototype.addSourceBuffer = function () {
+      const buffer = addSourceBuffer.apply(this, arguments);
+      owners.set(buffer, this);
+      const quiet = event => {
+        const data = waiting.get(buffer);
+        if (!data) return;
+        event.stopImmediatePropagation();
+        if (event.type !== 'updateend') return;
+        waiting.delete(buffer);
+        try {
+          appendBuffer.call(buffer, data);
+        } catch (_) {
+          buffer.dispatchEvent(new Event('error'));
+          buffer.dispatchEvent(new Event('updateend'));
+        }
+      };
+      // Dipasang sebelum pendengar milik pemutar, jadi kejadian pembuangan tidak sampai ke sana.
+      ['update', 'updateend'].forEach(type => buffer.addEventListener(type, quiet, true));
+      return buffer;
+    };
+
+    function videoOf(source) {
+      const address = addresses.get(source);
+      return rootsIn(document).flatMap(root => [...root.querySelectorAll('video')])
+        .find(v => v.srcObject === source || address && v.currentSrc === address);
+    }
+
+    // Byte per detik film di buffer ini, dari yang sudah dimasukkan. Nol selama belum cukup data.
+    function rateOf(buffer, size, length) {
+      const seen = seenBy.get(buffer) || { bytes: 0, seconds: 0, length: 0, last: 0 };
+      if (length > seen.length) {
+        seen.bytes += seen.last;
+        seen.seconds += length - seen.length;
+      }
+      seen.last = size;
+      seen.length = length;
+      // Mutu film bisa berubah, jadi yang lama makin tidak dihitung.
+      if (seen.seconds > 120) { seen.bytes /= 2; seen.seconds /= 2; }
+      seenBy.set(buffer, seen);
+      return seen.seconds > 4 ? seen.bytes / seen.seconds : 0;
+    }
+
+    // Rentang yang perlu dibuang sebelum data baru dimasukkan, atau null.
+    // Melempar QuotaExceededError bila jatahnya penuh; semua pemutar mengenalnya dari batas milik browser sendiri.
+    function toRemove(buffer, size) {
+      const source = owners.get(buffer);
+      if (!source || source.readyState !== 'open' || buffer.updating) return null;
+      const ranges = [];
+      for (let i = 0; i < buffer.buffered.length; i++) ranges.push([buffer.buffered.start(i), buffer.buffered.end(i)]);
+      const length = ranges.reduce((sum, [from, to]) => sum + to - from, 0);
+      const rate = rateOf(buffer, size, length);
+      if (!ranges.length) return null;
+      const video = videoOf(source);
+      if (!video || video.error || !Number.isFinite(video.duration)) return null;
+      const now = video.currentTime;
+      const full = SMALL_MEMORY && rate * length + size > MAX_BYTES;
+      if (!video.seeking && ranges[0][0] < now - KEEP_BEHIND - (full ? 0 : 10)) return [0, now - KEEP_BEHIND];
+      if (!full) return null;
+      // Sisa dari tempat yang pernah dituju sebelum film digeser.
+      const left = ranges.filter(([from]) => from > now + 1).pop();
+      const here = ranges.find(([from, to]) => from <= now + 1 && to > now);
+      if (left && (!here || left[0] > here[1] + 30)) return left;
+      if (here && here[1] - now > MIN_AHEAD) throw new DOMException('Jatah memori video penuh', 'QuotaExceededError');
+      return null;
+    }
+
+    SourceBuffer.prototype.appendBuffer = function (data) {
+      let old = null;
+      try { old = toRemove(this, data.byteLength); } catch (error) {
+        if (error.name === 'QuotaExceededError') throw error;
+        // Buffer sudah dilepas; biarkan aslinya yang melapor.
+      }
+      if (!old) return appendBuffer.call(this, data);
+      // Pemutar boleh memakai ulang datanya segera setelah ini.
+      const copy = ArrayBuffer.isView(data) ? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) : data.slice(0);
+      remove.call(this, old[0], old[1]);
+      waiting.set(this, copy);
+    };
+    SourceBuffer.prototype.abort = function () {
+      // Pembuangan tidak bisa dibatalkan, tetapi pemasukan yang menunggunya bisa.
+      if (!waiting.delete(this)) abort.call(this);
+    };
+  }
+
+  // Simpanan ke depan 1-2 menit supaya internet yang tersendat tidak menghentikan film, dibatasi 45 MB: dua menit
+  // untuk kualitas sedang, satu menit untuk kualitas tinggi. Hanya untuk situs yang memasang hls.js secara terbuka;
+  // setelan yang ditulis situsnya sendiri tetap menang.
+  function bufferAhead() {
+    if (window.Hls) return;
+    Object.defineProperty(window, 'Hls', {
+      configurable: true,
+      enumerable: true,
+      get: () => undefined,
+      set(library) {
+        Object.defineProperty(window, 'Hls', { configurable: true, enumerable: true, writable: true, value: library });
+        try {
+          Object.assign(library.DefaultConfig, { maxBufferLength: SMALL_MEMORY ? 35 : 60, maxMaxBufferLength: 120, maxBufferSize: SMALL_MEMORY ? 27e6 : 45e6, backBufferLength: KEEP_BEHIND });
+        } catch (_) { /* Bukan hls.js, atau versinya berbeda. */ }
+      }
+    });
+  }
+
+  trimWatched();
+  bufferAhead();
   listen();
   setInterval(reportWatching, 20000);
   setInterval(watchFilm, 5000);

@@ -11,8 +11,8 @@ android {
         applicationId = "id.tubapustaka.tubamovietv"
         minSdk = 29
         targetSdk = 35
-        versionCode = 28
-        versionName = "0.12.1"
+        versionCode = 30
+        versionName = "0.12.3"
     }
 
     buildTypes {

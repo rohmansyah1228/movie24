@@ -203,3 +203,17 @@ Diuji di Chromium dengan Video.js, Plyr, ArtPlayer, DPlayer, Media Chrome, Clapp
 - Setelah film tamat, panel hilang sehingga tidak menutupi pilihan episode berikutnya.
 - Pemutar komponen web (misalnya Media Chrome) dilayarpenuhkan bersama wadahnya, jadi tombol situsnya terjangkau.
 - Aplikasi percobaan "Movie 24 Uji" (`./gradlew assembleUji`, kode di `app/src/uji`) dipasang berdampingan dan berisi halaman uji remote yang menilai sendiri hasilnya.
+
+### 0.12.2 — memori TV habis
+Dilaporkan di TV Xiaomi: seluruh aplikasi dimatikan Android. Diukur di Chromium dengan film HLS 6 Mbps: puncak halaman filmnya 226 MB menjadi 126 MB.
+- Bagian film yang sudah ditonton dibuang dari memori; hanya 20-30 detik terakhir yang disimpan (dulu sampai sekitar 150 MB).
+- Simpanan ke depan 1-2 menit, paling banyak sekitar 45 MB, di situs yang memasang hls.js secara terbuka dan di pemutar bawaan.
+- Bila memori tetap habis, Android mematikan mesin halaman lebih dulu, bukan seluruh aplikasi, sehingga filmnya dibuka lagi.
+- Berbagi P2P (WebRTC) mati sejak awal di perangkat ber-RAM di bawah sekitar 2,6 GB. Bisa diubah di Pengaturan.
+- Pengaturan menampilkan pemakaian memori aplikasi dan RAM perangkat saat terakhir berhenti.
+
+### 0.12.3 — batas memori untuk TV ber-RAM kecil
+- Di perangkat ber-RAM di bawah sekitar 2,6 GB, video yang disimpan di memori dibatasi 36 MB per film di semua pemutar yang memakai MediaSource, juga bila setelan situsnya lebih besar. Pemutar diberi tahu lewat QuotaExceededError, seperti saat batas browser sendiri tercapai. Paling sedikit 15 detik ke depan selalu boleh disimpan.
+- Sisa simpanan dari tempat yang pernah dituju sebelum film digeser ikut dibuang.
+- Pengaturan mencatat pemakaian memori tertinggi dan RAM kosong terendah selama tontonan terakhir.
+- Catatan pengukuran: jangan mengukur memori lewat Playwright/DevTools, karena alat itu menyimpan salinan semua unduhan.

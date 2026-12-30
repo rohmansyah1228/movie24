@@ -22,6 +22,10 @@ class LastStop(private val context: Context) {
         return "Terakhir berhenti sendiri ${SimpleDateFormat("d/M HH.mm", Locale.ROOT).format(Date(time))}: $reason."
     }
 
+    /** Pemakaian aplikasi tanpa mesin halaman web, dibanding seluruh RAM perangkat. */
+    private fun usage(kilobytes: Long) =
+        if (kilobytes <= 0) "" else " (aplikasi memakai ${kilobytes / 1024} MB, RAM perangkat ${totalMemoryMb(context)} MB)"
+
     /** Hanya bila aplikasi sedang tampil; dimatikan di latar belakang itu wajar. */
     private fun appDied(): Pair<Long, String>? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
@@ -30,7 +34,7 @@ class LastStop(private val context: Context) {
         }.getOrDefault(emptyList())
         return exits.filter { it.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE }.firstNotNullOfOrNull { exit ->
             val reason = when (exit.reason) {
-                ApplicationExitInfo.REASON_LOW_MEMORY -> "memori perangkat habis"
+                ApplicationExitInfo.REASON_LOW_MEMORY -> "memori perangkat habis" + usage(exit.rss)
                 ApplicationExitInfo.REASON_CRASH, ApplicationExitInfo.REASON_CRASH_NATIVE -> "aplikasi mengalami galat"
                 ApplicationExitInfo.REASON_ANR -> "aplikasi tidak menanggapi"
                 ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "pemakaian daya atau memori berlebihan"

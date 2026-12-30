@@ -116,6 +116,42 @@ class RegressionTest {
         assertSame(before, controller.get().all().filterIsInstance<WebView>().single())
     }
 
+    @Test fun `berbagi P2P mengikuti RAM perangkat dan bisa diubah`() {
+        val memory = shadowOf(context.getSystemService(android.app.ActivityManager::class.java))
+        fun ram(bytes: Long) = memory.setMemoryInfo(android.app.ActivityManager.MemoryInfo().apply { totalMem = bytes })
+        ram(4_000_000_000)
+        assertTrue(P2p(context).allowed)
+        ram(1_900_000_000)
+        assertFalse(P2p(context).allowed)
+        val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
+        settings.all().filterIsInstance<TextView>().single { it.text == "Berbagi P2P: mati" }.performClick()
+        assertTrue(settings.shownTexts().contains("Berbagi P2P: nyala"))
+        assertTrue(P2p(context).allowed)
+    }
+
+    @Test fun `perangkat ber-RAM kecil membatasi simpanan film`() {
+        val memory = shadowOf(context.getSystemService(android.app.ActivityManager::class.java))
+        fun script(bytes: Long): String {
+            memory.setMemoryInfo(android.app.ActivityManager.MemoryInfo().apply { totalMem = bytes })
+            val web = Robolectric.buildActivity(BrowserActivity::class.java).setup().get().all().filterIsInstance<WebView>().single()
+            web.webViewClient.onPageFinished(web, "https://a.invalid/film/1")
+            return shadowOf(web).lastEvaluatedJavascript
+        }
+        assertTrue(script(1_500_000_000).contains("const SMALL_MEMORY = true;"))
+        assertTrue(script(4_000_000_000).contains("const SMALL_MEMORY = false;"))
+    }
+
+    @Test fun `memori terburuk selama menonton tertulis di pengaturan`() {
+        val memory = shadowOf(context.getSystemService(android.app.ActivityManager::class.java))
+        fun free(mb: Long) = memory.setMemoryInfo(android.app.ActivityManager.MemoryInfo().apply { totalMem = 1500 * 1_048_576L; availMem = mb * 1_048_576L })
+        assertEquals(null, MemoryLog(context).describe())
+        val log = MemoryLog(context)
+        listOf(600L to 90L, 250L to 140L, 400L to 120L).forEach { (free, used) -> free(free); log.record(used) }
+        val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup().get()
+        val note = "Tontonan terakhir: aplikasi paling banyak 140 MB, RAM kosong paling sedikit 250 dari 1500 MB."
+        assertTrue("${settings.shownTexts()}", settings.shownTexts().contains(note))
+    }
+
     @Test fun `browser tidak ikut mati saat proses halaman mati`() {
         val browser = Robolectric.buildActivity(BrowserActivity::class.java).setup().get()
         val web = browser.all().filterIsInstance<WebView>().single()
