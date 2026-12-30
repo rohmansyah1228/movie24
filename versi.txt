@@ -1,5 +1,5 @@
-versionCode=28
-versionName=0.12.1
-file=Movie24-0.12.1.apk
-sha256=71776ed451d0a56e9f5d5dbf33db187f1093f9a6abb8d0c7119b081acc4e0593
-notes=Kontrol video baru yang sama di semua situs, tombol situs dan lewati iklan lebih mudah dijangkau, dan pesan yang jelas saat video gagal atau masih memuat.
+versionCode=30
+versionName=0.12.3
+file=Movie24-0.12.3.apk
+sha256=ccb8271e5680304b91a0ddf41d15b190bb9129329ee2d47f751f1f497c966840
+notes=Lebih hemat memori untuk TV ber-RAM kecil: bagian film yang sudah ditonton dibuang, simpanan ke depan dibatasi, dan film dibuka lagi bila memori TV habis.
